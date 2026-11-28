@@ -26,7 +26,7 @@
 
 1. Контракт пишется раньше кода. HTTP-контракты — только OpenAPI (`*/openapi/*.yaml`); DTO генерируются
    (`openApiGenerate`), вручную не пишутся. Сырые `Map` вместо существующих OpenAPI-моделей запрещены.
-2. Межмодульные зависимости — только через опубликованные артефакты (`com.example:person-client`),
+2. Межмодульные зависимости — только через опубликованные артефакты (`com.paymentplatform:person-client`),
    а не через `project(...)` или исходники соседнего модуля.
 3. В бизнес-слое используется только `userUid`. Keycloak `sub` (`keycloakUserId`) — техническая связка,
    главным идентификатором он не становится.
@@ -41,7 +41,7 @@
 
 ## Устройство individuals-api
 
-Пакет `com.example.individuals`:
+Пакет `com.paymentplatform.individuals`:
 
 | Пакет | Содержимое |
 |---|---|
@@ -49,12 +49,12 @@
 | `controller` | `AuthController implements AuthApi` |
 | `service` | `AuthService` — оркестрация и метрики попыток |
 | `gateway` | `PersonGateway` — вызовы person-service через `PersonsApi` (HTTP Service Client) |
-| `keycloak` | `KeycloakGateway` (Admin REST API), `KeycloakTokenClient` (token endpoint), `KeycloakAdminTokenProvider` (client_credentials, кеш) |
+| `keycloak` | `KeycloakGateway` (Admin REST API), `KeycloakTokenClient` (token endpoint), `KeycloakAdminTokenProvider` (client_credentials, один запрос на всех ждущих) + `TokenContextHolder` (токен и срок его жизни) |
 | `error` | исключения с HTTP-статусом и `ErrorCode`, `GlobalExceptionHandler`, `ErrorResponseFactory` (traceId) |
 | `security` | resource server (JWT Keycloak), JSON-ответы 401/403, разбор claims |
 | `metrics` | счётчики `auth.*`, таймеры `external.*.requests` |
 | `logging` | `LogContext` (поля `userUid`/`errorCode` запроса: атрибут exchange + Reactor Context), журнал запросов (`WebFilter`) |
-| `config` | HTTP-клиенты (`@ImportHttpServices` с `WEB_CLIENT`, WebClient для Keycloak), `KeycloakProperties` |
+| `config` | HTTP-клиенты (`@ImportHttpServices` с `WEB_CLIENT`, WebClient для Keycloak), `KeycloakProperties`, `ObservationConfig` (actuator не трассируется) |
 
 Стек реактивный: Spring WebFlux на Reactor Netty, весь путь запроса — `Mono` без блокировок. HTTP-клиенты строятся
 на автоконфигурированном `WebClient.Builder`, поэтому получают метрики и передачу trace context;
@@ -74,7 +74,7 @@ mapper атрибута `user_uid` в access/id token и userinfo, realm-рол�
 
 Java 25, Spring Boot 4.1 (Spring Framework 7, WebFlux, Jackson 3), Gradle 9 (Kotlin DSL, общий version catalog),
 OpenAPI Generator 7.26 (`spring` / `spring-http-interface`, `useSpringBoot4`, `useJackson3`, `reactive`), Keycloak 26.8,
-Micrometer + OpenTelemetry, Prometheus, Tempo, Grafana, Testcontainers 2, WireMock 3, JaCoCo, Flyway, PostgreSQL 18.
+Micrometer + OpenTelemetry, Grafana Alloy, Prometheus, Loki, Tempo, Grafana, Testcontainers 2, WireMock 3, JaCoCo, Flyway, PostgreSQL 18.
 
 ## Известные особенности
 
@@ -86,3 +86,12 @@ Micrometer + OpenTelemetry, Prometheus, Tempo, Grafana, Testcontainers 2, WireMo
   с `UnsupportedOperationException: ByteBuffer derived from closeable shared sessions not supported`.
 - traceId/spanId в MDC восстанавливаются из Reactor Context (`spring.reactor.context-propagation=auto`); traceId в
   `ErrorResponse` берётся из наблюдения HTTP-запроса, привязанного к exchange.
+- Конфигурация individuals-api, зависящая от окружения, задаётся только переменными окружения (`application.yml`
+  с умолчаниями для IDE; значения для контейнера — в `docker-compose.yml`). Профиля `docker` нет.
+- Телеметрия идёт только через Grafana Alloy (`infra/alloy/config.alloy`): сервисы шлют OTLP в Alloy, метрики Alloy
+  забирает сам и пушит в Prometheus (remote_write), журналы читает из stdout контейнеров. Новый сервис стенда —
+  это новая цель в `config.alloy` и свой дашборд в `infra/grafana/dashboards`.
+- Образ individuals-api собирается двухстадийно из корня репозитория (`individuals-api/Dockerfile`, `.dockerignore`).
+  Внутри стадии сборки person-client публикуется в Maven Local — зависимость по-прежнему через артефакт.
+- groupId всех модулей — `com.paymentplatform`, версии без SNAPSHOT. После переименования пакетов нужен
+  `cleanupOutput` у openApiGenerate (включён), иначе в `build/generated` остаются классы старых пакетов.

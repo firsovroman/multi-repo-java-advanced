@@ -9,7 +9,7 @@ Payment Platform — модуль 1: individuals-api.
 ## Структура монорепозитория
 
 Корень — не Gradle-проект. У каждого модуля свой Gradle Wrapper; модули зависят друг от друга
-только через опубликованные артефакты (`com.example:person-client`).
+только через опубликованные артефакты (`com.paymentplatform:person-client`).
 
 | Путь | Назначение |
 |---|---|
@@ -19,41 +19,108 @@ Payment Platform — модуль 1: individuals-api.
 | `person-client/` | HTTP Service Client (`@HttpExchange`) и DTO, сгенерированные из `person-service.yaml` |
 | `individuals-api/` | оркестратор аутентификации; контракт — `individuals-api/openapi/individuals-api.yaml` |
 | `individuals-api/src/main/resources/realm/realm-export.json` | realm Keycloak `payment-platform` |
-| `infra/` | Prometheus, Tempo, Grafana (provisioning + дашборд), заглушка person-service на WireMock |
+| `infra/alloy`, `infra/prometheus`, `infra/loki`, `infra/tempo` | сбор и хранение телеметрии (см. «Наблюдаемость») |
+| `infra/grafana` | provisioning источников данных и дашборды |
+| `infra/wiremock` | заглушка person-service: mapping-и в `mappings/*.json` |
 | `postman/individuals-api.postman_collection.json` | ручная проверка сценариев |
 | `insomnia/individuals-api.insomnia.yaml` | то же для Insomnia (Import → файл) |
 | `insomnia/person-service.insomnia.yaml` | проверка контракта person-service в Insomnia (на стенде — заглушка WireMock, порт 8082) |
-| `docker-compose.yml` | локальный стенд |
+| `docker-compose.yml`, `Makefile` | локальный стенд и команды управления им |
+| `scripts/healthcheck.sh` | проверка, что стенд поднялся (`make health`) |
 
 ## Требования
 
-- JDK 25 — Gradle скачает его сам (toolchain + foojay), для запуска Gradle достаточно JDK 17+;
-- Docker Engine + Docker Compose v2 (на Windows — Docker Desktop с WSL2);
-- свободные порты: 3000, 3200, 4318, 5433, 5434, 8080, 8081, 8082, 9090.
+- Docker Engine + Docker Compose v2 (на Windows — Docker Desktop с WSL2). Для запуска стенда JDK не нужен:
+  образ individuals-api собирается внутри Docker;
+- GNU Make и bash. На Windows — Git Bash или WSL, а `make` ставится отдельно, например
+  `winget install ezwinports.make`. Без make подойдут команды `docker compose` из Makefile;
+- для сборки и тестов вне Docker — JDK 17+ для запуска Gradle (JDK 25 Gradle скачает сам: toolchain + foojay);
+- свободные порты: 3000, 3100, 3200, 4317, 4318, 5433, 5434, 8080, 8081, 8082, 9090, 12345.
 
 ## Быстрый старт
 
 ```bash
-# 1. Опубликовать person-client в Nexus (см. «Nexus»; без Nexus — ./gradlew publishToMavenLocal)
-cd person-client && ./gradlew publish && cd ..
-
-# 2. Собрать individuals-api (Dockerfile копирует готовый jar)
-cd individuals-api && ./gradlew bootJar && cd ..
-
-# 3. Поднять стенд
-docker compose up --build -d
+make up        # собрать образ individuals-api, поднять весь стенд и проверить его (make health)
+make help      # все команды
 ```
+
+`make up` вызывает `docker compose up -d --build`. Dockerfile individuals-api двухстадийный: на JDK собираются
+person-client (в Maven Local стадии сборки) и `bootJar`, а итоговый образ на JRE содержит только jar.
+Заранее собирать что-то руками или публиковать в Nexus не нужно.
+
+| Команда | Что поднимает |
+|---|---|
+| `make up` | весь стенд |
+| `make individuals` | individuals-api + Keycloak (с БД) + заглушка person-service + наблюдаемость |
+| `make keycloak` | Keycloak с БД + наблюдаемость |
+| `make person` | БД person-service, миграции, заглушка person-service + наблюдаемость |
+| `make observability` | Alloy, Prometheus, Loki, Tempo, Grafana |
+| `make ps` / `make logs s=<сервис>` / `make restart s=<сервис>` | состояние, журнал, перезапуск |
+| `make down` / `make clean` | остановить стенд / то же с удалением томов и образа |
 
 | Сервис | Адрес | Доступ |
 |---|---|---|
 | individuals-api | http://localhost:8081 | — |
 | Keycloak | http://localhost:8080 | admin / admin, realm `payment-platform` |
 | person-service (заглушка WireMock) | http://localhost:8082 | `taken@example.com` всегда даёт 409 |
-| Prometheus | http://localhost:9090 | — |
-| Grafana | http://localhost:3000 | admin / admin, дашборд *Payment Platform / individuals-api* |
-| Tempo | http://localhost:3200 | трассы — через Grafana → Explore → Tempo |
+| Grafana | http://localhost:3000 | admin / admin, папка дашбордов *Payment Platform* |
+| Alloy | http://localhost:12345 | граф компонентов сбора телеметрии |
+| Prometheus | http://localhost:9090 | метрики (PromQL) |
+| Loki | http://localhost:3100 | журналы (LogQL), смотреть через Grafana → Explore → Loki |
+| Tempo | http://localhost:3200 | трассы (TraceQL), смотреть через Grafana → Explore → Tempo |
 
 Сервис `person-migrations` при старте применяет миграции person-service к `person-postgres` и завершается.
+
+## Проверка, что всё поднялось
+
+```bash
+make health    # = bash scripts/healthcheck.sh; ждёт готовности до 180 с (HEALTH_TIMEOUT)
+```
+
+Скрипт опрашивает каждый сервис и печатает таблицу. Код возврата 0 означает, что всё запущенное готово.
+Сервисы, которые не запускались (например, после `make person`), помечаются `SKIP`.
+
+| Сервис | Признак готовности |
+|---|---|
+| individuals-api | `GET http://localhost:8081/actuator/health/readiness` → `{"status":"UP"}` |
+| Keycloak | `GET http://localhost:8080/realms/payment-platform/.well-known/openid-configuration` → 200 |
+| keycloak-postgres, person-postgres | `pg_isready` внутри контейнера |
+| person-migrations | контейнер завершился с кодом 0 |
+| person-service-stub | `GET http://localhost:8082/__admin/health` → `healthy` |
+| Alloy | `GET http://localhost:12345/-/ready` → 200; на http://localhost:12345 все компоненты зелёные |
+| Prometheus | `GET http://localhost:9090/-/ready` → 200 |
+| Loki / Tempo | `GET http://localhost:3100/ready` / `http://localhost:3200/ready` → `ready` |
+| Grafana | `GET http://localhost:3000/api/health` → `"database": "ok"` |
+
+Поступление телеметрии проверяется так:
+- метрики: в Prometheus запрос `up` возвращает 1 для `individuals-api`, `keycloak` и двух `postgres`;
+- журналы: в Grafana → Explore → Loki запрос `{service="individuals-api"}`;
+- трассы: `traceId` из журнала или из `ErrorResponse` ищется в Grafana → Explore → Tempo.
+
+## Конфигурация individuals-api
+
+Всё, что зависит от окружения, задаётся переменными окружения, поэтому для смены адреса или секрета образ
+пересобирать не нужно. Значения по умолчанию в `application.yml` рассчитаны на запуск из IDE рядом с поднятым
+стендом, а для контейнера переменные задаёт `docker-compose.yml`.
+
+| Переменная | По умолчанию | Назначение |
+|---|---|---|
+| `SERVER_PORT` | `8081` | порт HTTP |
+| `PERSON_SERVICE_URL` | `http://localhost:8082` | адрес person-service |
+| `KEYCLOAK_URL` | `http://localhost:8080` | адрес Keycloak для вызовов из сервиса (backchannel) |
+| `KEYCLOAK_ISSUER_URI` | `http://localhost:8080/realms/payment-platform` | ожидаемый `iss` в токенах |
+| `KEYCLOAK_REALM` | `payment-platform` | realm |
+| `KEYCLOAK_CLIENT_ID` / `KEYCLOAK_CLIENT_SECRET` | `individuals-api` / `individuals-api-secret` | confidential client |
+| `HTTP_CLIENT_CONNECT_TIMEOUT` / `HTTP_CLIENT_READ_TIMEOUT` | `2s` / `5s` | таймауты исходящих HTTP-вызовов |
+| `OTLP_TRACES_ENDPOINT` | `http://localhost:4318/v1/traces` | куда отправлять трассы (Alloy) |
+| `TRACING_SAMPLING_PROBABILITY` | `0.1` | доля трассируемых запросов; на стенде `1.0` |
+
+Трассировка каждого запроса (`1.0`) нужна только учебному стенду: в эксплуатации трассы собираются по выборке,
+иначе хранилище трасс быстро переполняется. Секреты и пароли стенда (`KEYCLOAK_CLIENT_SECRET`, `*_DB_PASSWORD`,
+`GRAFANA_ADMIN_PASSWORD` и т. д.) можно переопределить переменными окружения или файлом `.env` рядом с `docker-compose.yml`.
+
+Административный токен Keycloak (client_credentials) хранится в `TokenContextHolder`, пока не истечёт срок
+его жизни минус 30 с. До этого момента token endpoint повторно не вызывается.
 
 ## Примеры вызовов
 
@@ -120,20 +187,48 @@ cd individuals-api && ./gradlew check   # openApiValidate + unit + integration +
 |---|---|
 | UT-REG-001…004, UT-LOG-001/002, UT-REF-001, UT-ME-001 | `unit/AuthServiceTest`, HTTP-уровень — `unit/AuthControllerTest` |
 | перевод ошибок внешних систем | `unit/PersonGatewayTest`, `unit/KeycloakGatewayTest` |
+| хранение административного токена Keycloak | `unit/KeycloakAdminTokenProviderTest` |
 | IT-KC-001…003, refresh, /me | `integration/KeycloakRegistrationIT` |
 | IT-OBS-001…003 | `integration/ObservabilityIT` |
 | IT-DB-001 | `person-service: FlywayMigrationIT` |
 
 ## Наблюдаемость
 
-- **Метрики**: `/actuator/prometheus`. Прикладные метрики: `auth_registration_total`, `auth_registration_success_total`,
-  `auth_registration_failure_total`, `auth_login_total`, `auth_login_failure_total`, `auth_refresh_total`; таймеры
-  `external_keycloak_requests_seconds` и `external_person_service_requests_seconds` (теги `operation`, `outcome`).
-- **Трассы**: OpenTelemetry → OTLP HTTP → Tempo (`http://tempo:4318/v1/traces`); trace context передаётся в
-  person-service и Keycloak (заголовок `traceparent`). `traceId` из ответа об ошибке можно искать в Grafana → Explore → Tempo.
-- **Журналы**: JSON (ECS) в stdout через встроенное structured logging Spring Boot (`logging.structured.format.console=ecs`),
-  поэтому отдельный `logback-spring.xml` не нужен. В записях есть `service.name`, `traceId`, `spanId`, `http.path`,
-  `http.method`, `http.status`, `errorCode` и `userUid`, если он уже известен.
+Три столпа: метрики, журналы, трассы. У каждого своё хранилище, а единая точка сбора — **Grafana Alloy**
+(`infra/alloy/config.alloy`). Сервисы не знают, где хранится телеметрия: при замене Tempo, Loki или Prometheus
+на другое хранилище меняется только конфигурация Alloy.
+
+```
+individuals-api ──OTLP──────────────────► Alloy ──OTLP gRPC─────► Tempo       (TraceQL)
+individuals-api, Keycloak ◄──scrape────── Alloy ──remote_write──► Prometheus  (PromQL)
+PostgreSQL ×2 ◄──postgres_exporter─────── Alloy
+stdout всех контейнеров ──docker.sock───► Alloy ──push──────────► Loki        (LogQL)
+                                              Grafana ◄── Prometheus, Loki, Tempo
+```
+
+- **Метрики**. Alloy сам опрашивает `/actuator/prometheus` individuals-api, `keycloak:9000/metrics` и обе базы
+  через встроенный postgres_exporter, а затем пушит метрики в Prometheus (`--web.enable-remote-write-receiver`).
+  Поэтому при добавлении сервиса конфигурацию Prometheus менять не нужно. Прикладные метрики: `auth_registration_total`,
+  `auth_registration_success_total`, `auth_registration_failure_total`, `auth_login_total`, `auth_login_failure_total`,
+  `auth_refresh_total`; таймеры `external_keycloak_requests_seconds` и `external_person_service_requests_seconds`
+  (теги `operation`, `outcome`).
+- **Журналы**. Сервисы пишут в stdout, Alloy читает журналы контейнеров стенда через `docker.sock` и отправляет их
+  в Loki с метками `service` и `container`. Журнал individuals-api — JSON (ECS, встроенное structured logging
+  Spring Boot). Alloy выносит из него метку `level` и structured metadata `trace_id`. В записях есть `service.name`,
+  `traceId`, `spanId`, `http.path`, `http.method`, `http.status`, `errorCode` и `userUid`, если он уже известен.
+- **Трассы**. individuals-api отправляет OTLP HTTP в Alloy (`http://alloy:4318/v1/traces`), Alloy пересылает их в Tempo.
+  Trace context передаётся в person-service и Keycloak (заголовок `traceparent`).
+- **Связи в Grafana**. Из записи журнала в Loki есть ссылка «Открыть трассу», а из спана в Tempo — переход
+  к журналам этой трассы.
+
+Дашборды (Grafana → папка *Payment Platform*), у каждого компонента стенда — свой:
+
+| Дашборд | Что показывает |
+|---|---|
+| individuals-api | регистрации, входы, refresh, коды ответов, p95 своих и внешних вызовов |
+| Keycloak | запросы и их длительность, события пользователей (вход, регистрация, ошибки), JVM, пул соединений с БД |
+| PostgreSQL | доступность, соединения, транзакции, cache hit ratio, размер баз — для `keycloak-postgres` и `person-postgres` |
+| Журналы | поток журналов по сервисам, количество записей по уровням, ошибки individuals-api |
 
 ## Nexus
 

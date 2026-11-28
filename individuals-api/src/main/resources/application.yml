@@ -1,5 +1,7 @@
+# Всё, что зависит от окружения, задаётся переменными окружения (значение после ':' — умолчание для локального
+# запуска из IDE). Смена адреса, секрета или таймаута не требует пересборки образа. Список переменных — в README.
 server:
-  port: 8081
+  port: ${SERVER_PORT:8081}
 
 spring:
   application:
@@ -9,8 +11,8 @@ spring:
     context-propagation: auto
   http:
     clients:
-      connect-timeout: 2s
-      read-timeout: 5s
+      connect-timeout: ${HTTP_CLIENT_CONNECT_TIMEOUT:2s}
+      read-timeout: ${HTTP_CLIENT_READ_TIMEOUT:5s}
     serviceclient:
       person-service:
         base-url: ${PERSON_SERVICE_URL:http://localhost:8082}
@@ -26,8 +28,8 @@ app:
   keycloak:
     server-url: ${KEYCLOAK_URL:http://localhost:8080}
     issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8080/realms/payment-platform}
-    realm: payment-platform
-    client-id: individuals-api
+    realm: ${KEYCLOAK_REALM:payment-platform}
+    client-id: ${KEYCLOAK_CLIENT_ID:individuals-api}
     client-secret: ${KEYCLOAK_CLIENT_SECRET:individuals-api-secret}
 
 management:
@@ -53,13 +55,16 @@ management:
       spring.security: false
   tracing:
     sampling:
-      probability: 1.0
+      # Доля трассируемых запросов. В эксплуатации — небольшая выборка, иначе Tempo забивается трассами.
+      # Учебный стенд (docker-compose) и интеграционные тесты выставляют 1.0 — трассируется каждый запрос.
+      probability: ${TRACING_SAMPLING_PROBABILITY:0.1}
   opentelemetry:
     tracing:
       export:
         otlp:
+          # Трассы уходят в Grafana Alloy, а он пересылает их в Tempo: замена хранилища не трогает сервис
           endpoint: ${OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
-  # Метрики забирает Prometheus, журналы — stdout: OTLP используется только для трасс
+  # Метрики Alloy забирает с /actuator/prometheus, журналы — из stdout контейнера: OTLP — только для трасс
   otlp:
     metrics:
       export:

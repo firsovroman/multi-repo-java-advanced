@@ -6,8 +6,8 @@ plugins {
     alias(libs.plugins.openapi.generator)
 }
 
-group = "com.example"
-version = "0.0.1-SNAPSHOT"
+group = "com.paymentplatform"
+version = "1.0.0"
 description = "individuals-api: внешний оркестратор регистрации и аутентификации"
 
 java {
@@ -34,7 +34,7 @@ repositories {
     }
     mavenLocal {
         content {
-            includeGroup("com.example")
+            includeGroup("com.paymentplatform")
         }
     }
 }
@@ -76,8 +76,10 @@ openApiGenerate {
     library = "spring-boot"
     inputSpec = specFile
     outputDir = generatedDir
-    apiPackage = "com.example.individuals.api"
-    modelPackage = "com.example.individuals.api.model"
+    // Каталог очищается перед генерацией: иначе после переименования пакетов остаются классы старых пакетов
+    cleanupOutput = true
+    apiPackage = "com.paymentplatform.individuals.api"
+    modelPackage = "com.paymentplatform.individuals.api.model"
     globalProperties = mapOf("apis" to "", "models" to "")
     configOptions = mapOf(
         "interfaceOnly" to "true",
@@ -122,9 +124,9 @@ tasks.test {
 
 // Покрытие считается по ключевым классам оркестрации и шлюзов; сгенерированный код исключён
 val coveredClasses = listOf(
-    "com/example/individuals/service/**",
-    "com/example/individuals/gateway/**",
-    "com/example/individuals/keycloak/**",
+    "com/paymentplatform/individuals/service/**",
+    "com/paymentplatform/individuals/gateway/**",
+    "com/paymentplatform/individuals/keycloak/**",
 )
 
 tasks.jacocoTestReport {
@@ -151,4 +153,9 @@ tasks.jacocoTestCoverageVerification {
 
 tasks.check {
     dependsOn(tasks.jacocoTestCoverageVerification)
+}
+
+// Сгенерированные исходники содержат кириллицу из контракта: без явной кодировки javac на Windows читает их в cp1251
+tasks.withType<JavaCompile>().configureEach {
+    options.encoding = "UTF-8"
 }

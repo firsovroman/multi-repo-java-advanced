@@ -1,0 +1,179 @@
+// Grafana Alloy — единая точка сбора телеметрии стенда (метрики, журналы, трассы).
+// Сервисы не знают, где хранится телеметрия: смена Prometheus/Loki/Tempo на другое хранилище меняет только этот файл.
+//
+//   метрики: Alloy опрашивает сервисы и экспортёры  -> remote_write -> Prometheus
+//   журналы: Alloy читает stdout контейнеров через docker.sock -> Loki
+//   трассы:  сервисы шлют OTLP в Alloy               -> OTLP gRPC  -> Tempo
+//
+// Адреса и учётные данные приходят из переменных окружения контейнера (docker-compose.yml).
+
+// ================================================ Метрики ================================================
+
+prometheus.remote_write "prometheus" {
+  endpoint {
+    url = sys.env("PROMETHEUS_REMOTE_WRITE_URL")
+  }
+}
+
+// individuals-api: Micrometer, /actuator/prometheus
+prometheus.scrape "individuals_api" {
+  job_name        = "individuals-api"
+  targets         = [{"__address__" = sys.env("INDIVIDUALS_API_METRICS_ADDRESS"), "service" = "individuals-api"}]
+  metrics_path    = "/actuator/prometheus"
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.prometheus.receiver]
+}
+
+// Keycloak: management-порт 9000, /metrics (KC_METRICS_ENABLED=true)
+prometheus.scrape "keycloak" {
+  job_name        = "keycloak"
+  targets         = [{"__address__" = sys.env("KEYCLOAK_METRICS_ADDRESS"), "service" = "keycloak"}]
+  metrics_path    = "/metrics"
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.prometheus.receiver]
+}
+
+// PostgreSQL: встроенный postgres_exporter, отдельный экземпляр на каждую базу
+prometheus.exporter.postgres "keycloak_postgres" {
+  data_source_names = [sys.env("KEYCLOAK_POSTGRES_DSN")]
+}
+
+prometheus.exporter.postgres "person_postgres" {
+  data_source_names = [sys.env("PERSON_POSTGRES_DSN")]
+}
+
+discovery.relabel "keycloak_postgres" {
+  targets = prometheus.exporter.postgres.keycloak_postgres.targets
+
+  rule {
+    target_label = "instance"
+    replacement  = "keycloak-postgres"
+  }
+
+  rule {
+    target_label = "job"
+    replacement  = "postgres"
+  }
+}
+
+discovery.relabel "person_postgres" {
+  targets = prometheus.exporter.postgres.person_postgres.targets
+
+  rule {
+    target_label = "instance"
+    replacement  = "person-postgres"
+  }
+
+  rule {
+    target_label = "job"
+    replacement  = "postgres"
+  }
+}
+
+prometheus.scrape "postgres" {
+  job_name        = "postgres"
+  targets         = array.concat(discovery.relabel.keycloak_postgres.output, discovery.relabel.person_postgres.output)
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.prometheus.receiver]
+}
+
+// ================================================ Журналы ================================================
+
+// Только контейнеры этого compose-проекта
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=" + sys.env("COMPOSE_PROJECT")]
+  }
+}
+
+discovery.relabel "containers" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+}
+
+loki.source.docker "containers" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.containers.targets
+  relabel_rules = discovery.relabel.containers.rules
+  forward_to    = [loki.process.containers.receiver]
+}
+
+loki.process "containers" {
+  // Журнал individuals-api — JSON (ECS): уровень становится меткой, traceId — structured metadata,
+  // чтобы из записи журнала можно было перейти в трассу Tempo
+  stage.match {
+    selector = "{service=\"individuals-api\"}"
+
+    stage.json {
+      expressions = {
+        level    = "log.level",
+        trace_id = "traceId",
+      }
+    }
+
+    stage.labels {
+      values = {
+        level = "",
+      }
+    }
+
+    stage.structured_metadata {
+      values = {
+        trace_id = "",
+      }
+    }
+  }
+
+  forward_to = [loki.write.loki.receiver]
+}
+
+loki.write "loki" {
+  endpoint {
+    url = sys.env("LOKI_PUSH_URL")
+  }
+}
+
+// ================================================= Трассы =================================================
+
+otelcol.receiver.otlp "default" {
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+
+  grpc {
+    endpoint = "0.0.0.0:4317"
+  }
+
+  output {
+    traces = [otelcol.processor.batch.default.input]
+  }
+}
+
+otelcol.processor.batch "default" {
+  output {
+    traces = [otelcol.exporter.otlp.tempo.input]
+  }
+}
+
+otelcol.exporter.otlp "tempo" {
+  client {
+    endpoint = sys.env("TEMPO_OTLP_GRPC_ENDPOINT")
+
+    tls {
+      insecure = true
+    }
+  }
+}

@@ -4,7 +4,7 @@ plugins {
     alias(libs.plugins.openapi.generator)
 }
 
-group = "com.example"
+group = "com.paymentplatform"
 version = libs.versions.person.client.get()
 description = "HTTP-клиент и DTO person-service, сгенерированные из OpenAPI"
 
@@ -41,8 +41,10 @@ openApiGenerate {
     library = "spring-http-interface"
     inputSpec = specFile
     outputDir = generatedDir
-    apiPackage = "com.example.person.client.api"
-    modelPackage = "com.example.person.client.model"
+    // Каталог очищается перед генерацией: иначе после переименования пакетов остаются классы старых пакетов
+    cleanupOutput = true
+    apiPackage = "com.paymentplatform.person.client.api"
+    modelPackage = "com.paymentplatform.person.client.model"
     // Только интерфейсы HTTP Service Client и модели: конфигурацию прокси делает потребитель
     globalProperties = mapOf("apis" to "", "models" to "")
     configOptions = mapOf(
@@ -104,4 +106,9 @@ publishing {
             }
         }
     }
+}
+
+// Сгенерированные исходники содержат кириллицу из контракта: без явной кодировки javac на Windows читает их в cp1251
+tasks.withType<JavaCompile>().configureEach {
+    options.encoding = "UTF-8"
 }
