@@ -1,0 +1,58 @@
+@startuml container-diagram
+' C4 Level 2 — контейнерная диаграмма Payment Platform, модуль 1 (individuals-api).
+' Отражает локальный стенд docker-compose.yml. Обновляется вместе с кодом.
+!include <C4/C4_Container>
+
+LAYOUT_TOP_DOWN()
+SHOW_PERSON_OUTLINE()
+HIDE_STEREOTYPE()
+
+title Payment Platform — контейнерная диаграмма (модуль 1: individuals-api)
+
+Person(client, "Клиент", "Физическое лицо: регистрируется, входит, получает свой профиль через фронтенд или мобильное приложение")
+Person(engineer, "Разработчик / дежурный", "Смотрит метрики, журналы и трассы")
+
+System_Boundary(platform, "Payment Platform") {
+
+    Container(individuals, "individuals-api", "Java 25, Spring Boot 4, WebFlux", "Внешний входной слой: регистрация, вход, refresh, /me. Оркестрирует person-service и Keycloak, валидирует JWT. Данных не хранит")
+
+    Container(person, "person-service", "WireMock 3 (заглушка по OpenAPI); реализация — модуль 2", "Доменный пользователь: выдаёт сквозной userUid, хранит профиль")
+    ContainerDb(personDb, "person-postgres", "PostgreSQL 18", "Схема person: пользователи, адреса, индивидуальные данные, аудит")
+    Container(migrations, "person-migrations", "Flyway 12", "Одноразовая задача: применяет миграции person-service и завершается")
+
+    Container(keycloak, "Keycloak", "Keycloak 26, realm payment-platform", "Учётные записи, пароли, токены, роли; атрибут user_uid")
+    ContainerDb(keycloakDb, "keycloak-postgres", "PostgreSQL 18", "Хранилище Keycloak")
+}
+
+System_Boundary(observability, "Наблюдаемость") {
+    Container(alloy, "Grafana Alloy", "Alloy 1.21", "Единая точка сбора телеметрии: scrape метрик, postgres_exporter, журналы из docker.sock, приём OTLP")
+    ContainerDb(prometheus, "Prometheus", "Prometheus 3, remote-write receiver", "Метрики (PromQL)")
+    ContainerDb(loki, "Loki", "Loki 3", "Журналы (LogQL)")
+    ContainerDb(tempo, "Tempo", "Tempo 2", "Трассы (TraceQL)")
+    Container(grafana, "Grafana", "Grafana 12", "Дашборды individuals-api, Keycloak, PostgreSQL, журналы; Explore")
+}
+
+' --- бизнес-взаимодействия ---
+Rel(client, individuals, "Регистрация, вход, refresh, /me", "HTTPS, REST/JSON, Bearer JWT")
+Rel(individuals, person, "Создание и чтение доменного пользователя", "HTTP, REST/JSON (person-client, @HttpExchange)")
+Rel(individuals, keycloak, "Создание пользователя и пароля (Admin REST API, токен client_credentials); выдача и обновление токенов; JWKS", "HTTP, REST/JSON, OIDC")
+Rel(person, personDb, "Чтение и запись (модуль 2)", "JDBC")
+Rel(migrations, personDb, "Миграции схемы", "JDBC")
+Rel(keycloak, keycloakDb, "Чтение и запись", "JDBC")
+
+' --- телеметрия ---
+Rel(individuals, alloy, "Трассы", "OTLP HTTP :4318")
+Rel_Back(individuals, alloy, "Опрос /actuator/prometheus", "HTTP, каждые 15 с")
+Rel_Back(keycloak, alloy, "Опрос /metrics (:9000)", "HTTP")
+Rel_Back(personDb, alloy, "postgres_exporter", "SQL")
+Rel_Back(keycloakDb, alloy, "postgres_exporter", "SQL")
+Rel(alloy, prometheus, "Метрики", "remote_write")
+Rel(alloy, loki, "Журналы stdout всех контейнеров (через docker.sock)", "HTTP push")
+Rel(alloy, tempo, "Трассы", "OTLP gRPC :4317")
+Rel(grafana, prometheus, "PromQL")
+Rel(grafana, loki, "LogQL")
+Rel(grafana, tempo, "TraceQL")
+Rel(engineer, grafana, "Дашборды, поиск по traceId", "HTTP")
+
+SHOW_LEGEND()
+@enduml

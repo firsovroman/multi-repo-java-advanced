@@ -1,0 +1,88 @@
+@startuml registration-sequence
+' Sequence: регистрация пользователя (POST /api/v1/auth/registration).
+' individuals-api — как реализовано (AuthService, PersonGateway, KeycloakGateway);
+' person-service — по «Спецификации person-service (модуль 2)», разделы 5.1, 5.5, 6.
+skinparam responseMessageBelowArrow true
+skinparam sequenceMessageAlign center
+autonumber
+
+title Регистрация пользователя: individuals-api → person-service → Keycloak
+
+actor "Клиент" as client
+participant "individuals-api" as api
+box "person-service" #EEF4FB
+    participant "PersonsApiDelegateImpl\n(controller)" as ps
+    participant "UserService\n(@Transactional)" as us
+    database "PostgreSQL\nсхема person" as db
+end box
+participant "Keycloak" as kc
+
+client -> api : POST /api/v1/auth/registration\n{email, password, confirmPassword, firstName, lastName}
+activate api
+
+alt password ≠ confirmPassword
+    api --> client : 400 PASSWORD_MISMATCH
+end
+
+api -> api : email = trim().toLowerCase()
+
+== Шаг 1. Доменный пользователь (person-service) ==
+
+api -> ps : POST /api/v1/persons/registration\n{email, firstName, lastName}\nзаголовок traceparent
+activate ps
+ps -> us : register(email, firstName, lastName)
+activate us
+us -> us : userUid = UUID.randomUUID()\nfilled = false (нет address и individual)
+us -> db : INSERT person.users
+activate db
+
+alt email уже занят (уникальный индекс lower(email))
+    db --> us : unique violation
+    us --> ps : EmailAlreadyExists
+    ps --> api : 409 application/problem+json\nerrorCode=EMAIL_ALREADY_EXISTS
+    api --> client : 409 CONFLICT
+else запись создана
+    db --> us : OK
+    deactivate db
+    us -> us : commit; ревизия Envers ADD
+    us --> ps : userUid
+    deactivate us
+    ps --> api : 201 {userId = userUid}
+    deactivate ps
+end
+
+alt person-service недоступен или 5xx
+    api --> client : 503 EXTERNAL_SERVICE_UNAVAILABLE\n(Keycloak не вызывается)
+end
+
+== Шаг 2. Учётная запись (Keycloak) ==
+
+opt в TokenContextHolder нет действительного админского токена
+    api -> kc : POST /realms/payment-platform/protocol/openid-connect/token\ngrant_type=client_credentials
+    kc --> api : admin access_token, expires_in
+end
+
+api -> kc : POST /admin/realms/payment-platform/users\n{email, firstName, lastName, attributes.user_uid = userUid}
+kc --> api : 201, Location: .../users/{keycloakUserId}
+api -> kc : PUT /admin/realms/payment-platform/users/{keycloakUserId}/reset-password
+kc --> api : 204
+
+== Шаг 3. Вход ==
+
+api -> kc : POST /realms/payment-platform/protocol/openid-connect/token\ngrant_type=password
+kc --> api : access_token (claim user_uid), refresh_token
+
+alt любой сбой шагов 2–3
+    api -> api : журнал ERROR event=INCONSISTENT_REGISTRATION, userUid
+    api --> client : 502 REGISTRATION_INCONSISTENT
+    note right of api
+      Пользователь в person-service остаётся «зависшим»
+      (повторная регистрация вернёт 409). Компенсация через
+      DELETE /api/v1/users/{id} — в следующих модулях.
+    end note
+else успех
+    api --> client : 201 {userId, accessToken, refreshToken, expiresIn, tokenType}
+end
+deactivate api
+
+@enduml
