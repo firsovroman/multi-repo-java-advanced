@@ -1,0 +1,25 @@
+@startuml overview-diagram
+' C4, верхний уровень: сервисы Payment Platform и связи между ними.
+' Без баз данных и инфраструктуры наблюдаемости — они на container-diagram.puml.
+!include <C4/C4_Container>
+
+LAYOUT_TOP_DOWN()
+SHOW_PERSON_OUTLINE()
+HIDE_STEREOTYPE()
+
+title Payment Platform — обзор сервисов
+
+Person(client, "Клиент", "Физическое лицо: регистрируется, входит, получает свой профиль")
+
+System_Boundary(platform, "Payment Platform") {
+    Container(individuals, "individuals-api", "Java 25, Spring Boot 4, WebFlux", "Внешний входной слой: регистрация, вход, refresh, /me. Оркестрирует person-service и Keycloak, данных не хранит")
+    Container(person, "person-service", "Java, Spring Boot (модуль 2)", "Доменный пользователь: выдаёт сквозной userUid, хранит профиль")
+    Container(keycloak, "Keycloak", "Keycloak 26", "Учётные записи, пароли, токены, роли")
+}
+
+Rel(client, individuals, "Регистрация, вход, refresh, /me", "HTTPS, REST/JSON")
+Rel(individuals, person, "Создание и чтение пользователя", "HTTP, REST/JSON")
+Rel_Right(individuals, keycloak, "Создание учётной записи, выдача и проверка токенов", "HTTP, OIDC")
+
+SHOW_LEGEND()
+@enduml
