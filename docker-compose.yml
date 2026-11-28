@@ -1,18 +1,20 @@
-# Локальная инфраструктура платформы и individuals-api.
-# Перед запуском соберите приложение: см. README.md («Быстрый старт»).
+# Локальный стенд платформы и individuals-api. Управление — через Makefile (make help), проверка — make health.
+# Образ individuals-api собирается двухстадийно прямо здесь: предварительная сборка руками не нужна.
+# Значения ${VAR:-default} можно переопределить переменными окружения или файлом .env рядом с этим файлом.
 name: multi-repo-java-advanced
 
 services:
+  # ------------------------------------------------ Keycloak ------------------------------------------------
   keycloak-postgres:
     image: postgres:18
     environment:
       POSTGRES_DB: keycloak
-      POSTGRES_USER: keycloak
-      POSTGRES_PASSWORD: keycloak
+      POSTGRES_USER: ${KEYCLOAK_DB_USER:-keycloak}
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-keycloak}
     ports:
       - "5433:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d keycloak"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -24,13 +26,17 @@ services:
       keycloak-postgres:
         condition: service_healthy
     environment:
-      KC_BOOTSTRAP_ADMIN_USERNAME: admin
-      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://keycloak-postgres:5432/keycloak
-      KC_DB_USERNAME: keycloak
-      KC_DB_PASSWORD: keycloak
+      KC_DB_USERNAME: ${KEYCLOAK_DB_USER:-keycloak}
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-keycloak}
       KC_HEALTH_ENABLED: "true"
+      # Метрики на management-порту 9000 (/metrics): HTTP, JVM, пул соединений и события пользователей
+      KC_METRICS_ENABLED: "true"
+      KC_EVENT_METRICS_USER_ENABLED: "true"
+      KC_HTTP_METRICS_HISTOGRAMS_ENABLED: "true"
       # Внешний адрес попадает в issuer токенов; individuals-api ходит в Keycloak по внутреннему keycloak:8080
       KC_HOSTNAME: http://localhost:8080
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
@@ -45,6 +51,7 @@ services:
       retries: 30
       start_period: 30s
 
+  # --------------------------------------------- person-service ---------------------------------------------
   # Заглушка person-service по контракту person-service/openapi/person-service.yaml
   person-service-stub:
     image: wiremock/wiremock:3.13.2
@@ -58,50 +65,104 @@ services:
     image: postgres:18
     environment:
       POSTGRES_DB: person
-      POSTGRES_USER: person
-      POSTGRES_PASSWORD: person
+      POSTGRES_USER: ${PERSON_DB_USER:-person}
+      POSTGRES_PASSWORD: ${PERSON_DB_PASSWORD:-person}
     ports:
       - "5434:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U person -d person"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d person"]
       interval: 10s
       timeout: 5s
       retries: 10
 
-  # Применяет миграции будущего person-service к person-postgres и завершается
+  # Применяет миграции person-service к person-postgres и завершается
   person-migrations:
     image: flyway/flyway:12.4.0
-    command: ["-url=jdbc:postgresql://person-postgres:5432/person", "-user=person", "-password=person",
-              "-schemas=person", "-locations=filesystem:/flyway/sql", "migrate"]
+    command: ["-url=jdbc:postgresql://person-postgres:5432/person", "-user=${PERSON_DB_USER:-person}",
+              "-password=${PERSON_DB_PASSWORD:-person}", "-schemas=person", "-locations=filesystem:/flyway/sql", "migrate"]
     depends_on:
       person-postgres:
         condition: service_healthy
     volumes:
       - ./person-service/src/main/resources/db/migration:/flyway/sql:ro
 
+  # --------------------------------------------- individuals-api --------------------------------------------
   individuals-api:
     build:
-      context: ./individuals-api
+      # Контекст — корень репозитория: на стадии сборки нужны person-client и контракт person-service
+      context: .
+      dockerfile: individuals-api/Dockerfile
+    image: payment-platform/individuals-api:1.0.0
     depends_on:
       keycloak:
         condition: service_healthy
       person-service-stub:
         condition: service_started
-      prometheus:
-        condition: service_started
-      tempo:
+      alloy:
         condition: service_started
     environment:
-      SPRING_PROFILES_ACTIVE: docker
+      PERSON_SERVICE_URL: http://person-service-stub:8080
+      KEYCLOAK_URL: http://keycloak:8080
+      # Keycloak запущен с KC_HOSTNAME=http://localhost:8080, поэтому issuer в токенах — внешний адрес
+      KEYCLOAK_ISSUER_URI: http://localhost:8080/realms/payment-platform
+      KEYCLOAK_REALM: payment-platform
+      KEYCLOAK_CLIENT_ID: individuals-api
+      KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET:-individuals-api-secret}
+      OTLP_TRACES_ENDPOINT: http://alloy:4318/v1/traces
+      # Учебный стенд: трассируется каждый запрос (в эксплуатации — выборка, по умолчанию 0.1)
+      TRACING_SAMPLING_PROBABILITY: ${TRACING_SAMPLING_PROBABILITY:-1.0}
     ports:
       - "8081:8081"
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/8081 && printf 'GET /actuator/health/readiness HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  # ---------------------------------------------- Наблюдаемость ---------------------------------------------
+  # Alloy собирает метрики (scrape -> remote_write), журналы (docker.sock -> Loki) и трассы (OTLP -> Tempo)
+  alloy:
+    image: grafana/alloy:v1.21.3
+    command: ["run", "--server.http.listen-addr=0.0.0.0:12345", "--storage.path=/var/lib/alloy/data",
+              "/etc/alloy/config.alloy"]
+    depends_on:
+      - prometheus
+      - loki
+      - tempo
+    environment:
+      COMPOSE_PROJECT: multi-repo-java-advanced
+      PROMETHEUS_REMOTE_WRITE_URL: http://prometheus:9090/api/v1/write
+      LOKI_PUSH_URL: http://loki:3100/loki/api/v1/push
+      TEMPO_OTLP_GRPC_ENDPOINT: tempo:4317
+      INDIVIDUALS_API_METRICS_ADDRESS: individuals-api:8081
+      KEYCLOAK_METRICS_ADDRESS: keycloak:9000
+      KEYCLOAK_POSTGRES_DSN: postgresql://${KEYCLOAK_DB_USER:-keycloak}:${KEYCLOAK_DB_PASSWORD:-keycloak}@keycloak-postgres:5432/keycloak?sslmode=disable
+      PERSON_POSTGRES_DSN: postgresql://${PERSON_DB_USER:-person}:${PERSON_DB_PASSWORD:-person}@person-postgres:5432/person?sslmode=disable
+    volumes:
+      - ./infra/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - "12345:12345"   # UI Alloy: граф компонентов и их состояние
+      - "4317:4317"     # OTLP gRPC
+      - "4318:4318"     # OTLP HTTP (в том числе для individuals-api, запущенного из IDE)
 
   prometheus:
     image: prom/prometheus:v3.7.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus",
+              "--web.enable-remote-write-receiver"]
     volumes:
       - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     ports:
       - "9090:9090"
+
+  loki:
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./infra/loki/loki.yml:/etc/loki/loki.yml:ro
+    ports:
+      - "3100:3100"
 
   tempo:
     image: grafana/tempo:2.9.0
@@ -110,16 +171,16 @@ services:
       - ./infra/tempo/tempo.yml:/etc/tempo/tempo.yml:ro
     ports:
       - "3200:3200"
-      - "4318:4318"
 
   grafana:
     image: grafana/grafana:12.2.0
     depends_on:
       - prometheus
+      - loki
       - tempo
     environment:
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
     volumes:
       - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro

@@ -1,0 +1,11 @@
+# Контекст сборки образов — корень репозитория. В него попадает только то, что нужно для сборки сервисов.
+*
+!gradle/libs.versions.toml
+!person-service/openapi/
+!person-client/
+!individuals-api/
+
+**/build/
+**/.gradle/
+**/.idea/
+**/*.iml

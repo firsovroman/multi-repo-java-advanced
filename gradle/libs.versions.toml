@@ -7,13 +7,13 @@ spring-boot = "4.0.9"
 spring-dependency-management = "1.1.7"
 openapi-generator = "7.26.0"
 foojay = "1.0.0"
-person-client = "3.0.0"
+person-client = "4.0.0"
 testcontainers-keycloak = "4.4.0"
 wiremock = "3.13.2"
 
 [libraries]
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
-person-client = { module = "com.example:person-client", version.ref = "person-client" }
+person-client = { module = "com.paymentplatform:person-client", version.ref = "person-client" }
 testcontainers-keycloak = { module = "com.github.dasniko:testcontainers-keycloak", version.ref = "testcontainers-keycloak" }
 wiremock-standalone = { module = "org.wiremock:wiremock-standalone", version.ref = "wiremock" }
 
