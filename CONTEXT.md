@@ -33,9 +33,10 @@
 4. Слои: `controller -> service -> gateway -> внешняя система`. Контроллеры без логики и без прямых вызовов Keycloak.
 5. Регистрация: person-service -> Keycloak (создание пользователя с атрибутом `user_uid`, `reset-password`)
    -> вход через token endpoint. В Keycloak — только после успешного доменного шага.
-6. Частичный сбой не скрывается: если person создан, а Keycloak не завершил регистрацию — ERROR-запись
-   `event=INCONSISTENT_REGISTRATION` с `userUid` и ответ 502 `REGISTRATION_INCONSISTENT`. Полноценная компенсация —
-   в следующих модулях.
+6. Частичный сбой не скрывается: если person создан, но учётная запись Keycloak не создана или пароль
+   не установлен — ERROR-запись `event=INCONSISTENT_REGISTRATION` с `userUid` и ответ 500
+   `REGISTRATION_INCONSISTENT`. Если учётная запись готова, но токены не получены — ответ 503
+   `KEYCLOAK_UNAVAILABLE` без события несогласованности. Полноценная компенсация — в следующих модулях.
 7. Пути `/api/v1/persons/registration`, `/api/v1/persons/{userUid}`, `/api/v1/persons/by-email` не переименовываются.
 8. Применённые миграции Flyway не редактируются — только новые `V00N__*.sql` поверх.
 

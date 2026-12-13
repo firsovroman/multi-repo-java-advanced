@@ -142,13 +142,13 @@ class AuthControllerTest {
     }
 
     @Test
-    void inconsistentRegistrationReturns502WithUserUid() {
+    void inconsistentRegistrationReturns500WithUserUid() {
         // UT-REG-004 на уровне HTTP
         when(authService.register(any())).thenReturn(Mono.error(new InconsistentRegistrationException(USER_UID,
                 new ExternalServiceUnavailableException("keycloak", null))));
 
         post("/api/v1/auth/registration", REGISTRATION)
-                .expectStatus().isEqualTo(502)
+                .expectStatus().isEqualTo(500)
                 .expectBody()
                 .jsonPath("$.error").isEqualTo("REGISTRATION_INCONSISTENT")
                 .jsonPath("$.details[0]").isEqualTo("userId: " + USER_UID);

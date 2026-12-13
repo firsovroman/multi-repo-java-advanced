@@ -14,7 +14,7 @@ public class InconsistentRegistrationException extends ApiException {
     private final UUID userUid;
 
     public InconsistentRegistrationException(UUID userUid, Throwable cause) {
-        super(HttpStatus.BAD_GATEWAY, ErrorCode.REGISTRATION_INCONSISTENT,
+        super(HttpStatus.INTERNAL_SERVER_ERROR, ErrorCode.REGISTRATION_INCONSISTENT,
                 "Регистрация завершилась частично, обратитесь в поддержку", List.of("userId: " + userUid), cause);
         this.userUid = userUid;
     }

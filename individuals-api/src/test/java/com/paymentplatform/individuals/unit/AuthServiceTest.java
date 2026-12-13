@@ -13,6 +13,7 @@ import com.paymentplatform.individuals.error.InconsistentRegistrationException;
 import com.paymentplatform.individuals.error.InvalidAccessTokenException;
 import com.paymentplatform.individuals.error.InvalidCredentialsException;
 import com.paymentplatform.individuals.error.InvalidRefreshTokenException;
+import com.paymentplatform.individuals.error.KeycloakUnavailableException;
 import com.paymentplatform.individuals.error.PasswordMismatchException;
 import com.paymentplatform.individuals.gateway.PersonGateway;
 import com.paymentplatform.individuals.keycloak.KeycloakGateway;
@@ -141,10 +142,30 @@ class AuthServiceTest {
 
         StepVerifier.create(authService.register(registration(EMAIL, PASSWORD, PASSWORD)))
                 .expectErrorSatisfies(error -> assertThat(error).isInstanceOfSatisfying(InconsistentRegistrationException.class, e -> {
-                    assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_GATEWAY);
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
                     assertThat(e.getErrorCode()).isEqualTo(ErrorCode.REGISTRATION_INCONSISTENT);
                     assertThat(e.getUserUid()).isEqualTo(USER_UID);
                     assertThat(e.getDetails()).containsExactly("userId: " + USER_UID);
+                    assertThat(e.getCause()).isSameAs(keycloakDown);
+                }))
+                .verify();
+        assertThat(counter("auth.registration.failure")).isEqualTo(1);
+        assertThat(counter("auth.registration.success")).isZero();
+    }
+
+    @Test
+    void tokenRequestFailureAfterKeycloakUserCreatedIsReportedAsKeycloakUnavailable() {
+        // UT-REG-005
+        when(personGateway.registerPerson(EMAIL, "Ivan", "Ivanov")).thenReturn(Mono.just(USER_UID));
+        when(keycloakGateway.createUser(EMAIL, "Ivan", "Ivanov", USER_UID)).thenReturn(Mono.just(KEYCLOAK_USER_ID));
+        when(keycloakGateway.resetPassword(KEYCLOAK_USER_ID, PASSWORD)).thenReturn(Mono.empty());
+        ExternalServiceUnavailableException keycloakDown = new ExternalServiceUnavailableException("keycloak", null);
+        when(keycloakGateway.login(EMAIL, PASSWORD)).thenReturn(Mono.error(keycloakDown));
+
+        StepVerifier.create(authService.register(registration(EMAIL, PASSWORD, PASSWORD)))
+                .expectErrorSatisfies(error -> assertThat(error).isInstanceOfSatisfying(KeycloakUnavailableException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+                    assertThat(e.getErrorCode()).isEqualTo(ErrorCode.KEYCLOAK_UNAVAILABLE);
                     assertThat(e.getCause()).isSameAs(keycloakDown);
                 }))
                 .verify();

@@ -45,11 +45,11 @@
       "id": 4,
       "type": "stat",
       "title": "Несогласованные регистрации",
-      "description": "Ответы 502 REGISTRATION_INCONSISTENT: доменный пользователь создан, а учётная запись в Keycloak — нет",
+      "description": "Ответы 500 REGISTRATION_INCONSISTENT: доменный пользователь создан, а учётная запись в Keycloak — нет",
       "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
-        { "refId": "A", "expr": "sum(http_server_requests_seconds_count{application=\"individuals-api\", uri=\"/api/v1/auth/registration\", status=\"502\"}) or vector(0)", "legendFormat": "502" }
+        { "refId": "A", "expr": "sum(http_server_requests_seconds_count{application=\"individuals-api\", uri=\"/api/v1/auth/registration\", status=\"500\"}) or vector(0)", "legendFormat": "500" }
       ]
     },
     {

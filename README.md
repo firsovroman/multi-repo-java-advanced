@@ -163,8 +163,9 @@ curl http://localhost:8081/api/v1/auth/me -H "Authorization: Bearer <jwt>"
 | refresh token недействителен | 401 | `INVALID_REFRESH_TOKEN` |
 | нет или неверный Bearer token | 401 | `UNAUTHORIZED` |
 | email уже существует (person-service) | 409 | `CONFLICT` |
-| person создан, Keycloak не завершил регистрацию | 502 | `REGISTRATION_INCONSISTENT` (+ `userId` в `details`) |
+| person создан, учётная запись Keycloak не создана или пароль не установлен | 500 | `REGISTRATION_INCONSISTENT` (+ `userId` в `details`) |
 | внешний сервис вернул неожиданную ошибку | 502 | `EXTERNAL_SERVICE_ERROR` |
+| учётная запись создана, но токены не получены | 503 | `KEYCLOAK_UNAVAILABLE` |
 | внешний сервис недоступен | 503 | `EXTERNAL_SERVICE_UNAVAILABLE` |
 
 Проверить частичный сбой: `docker compose stop keycloak`, выполнить регистрацию, затем `docker compose start keycloak`.

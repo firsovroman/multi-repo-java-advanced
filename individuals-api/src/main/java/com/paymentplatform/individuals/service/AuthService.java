@@ -8,6 +8,7 @@ import com.paymentplatform.individuals.api.model.TokenResponse;
 import com.paymentplatform.individuals.error.ExternalServiceException;
 import com.paymentplatform.individuals.error.InconsistentRegistrationException;
 import com.paymentplatform.individuals.error.InvalidAccessTokenException;
+import com.paymentplatform.individuals.error.KeycloakUnavailableException;
 import com.paymentplatform.individuals.error.PasswordMismatchException;
 import com.paymentplatform.individuals.gateway.PersonGateway;
 import com.paymentplatform.individuals.keycloak.KeycloakCalls;
@@ -111,12 +112,7 @@ public class AuthService {
     private Mono<TokenResponse> registerInKeycloak(String email, RegistrationRequest request, UUID userUid) {
         return keycloakGateway.createUser(email, request.getFirstName(), request.getLastName(), userUid)
                 .flatMap(keycloakUserId -> keycloakGateway.resetPassword(keycloakUserId, request.getPassword())
-                        .then(Mono.defer(() -> keycloakGateway.login(email, request.getPassword())))
-                        .doOnNext(tokens -> log.atInfo()
-                                .addKeyValue(LogContext.USER_UID, userUid)
-                                .addKeyValue("keycloakUserId", keycloakUserId)
-                                .log("User registered")))
-                .map(tokens -> toTokenResponse(userUid, tokens))
+                        .thenReturn(keycloakUserId))
                 .onErrorMap(e -> {
                     log.atError()
                             .setCause(e)
@@ -125,7 +121,14 @@ public class AuthService {
                             .addKeyValue("email", email)
                             .log("Domain user {} created in person-service, but Keycloak registration failed", userUid);
                     return new InconsistentRegistrationException(userUid, e);
-                });
+                })
+                .flatMap(keycloakUserId -> Mono.defer(() -> keycloakGateway.login(email, request.getPassword()))
+                        .doOnNext(tokens -> log.atInfo()
+                                .addKeyValue(LogContext.USER_UID, userUid)
+                                .addKeyValue("keycloakUserId", keycloakUserId)
+                                .log("User registered"))
+                        .onErrorMap(KeycloakUnavailableException::new))
+                .map(tokens -> toTokenResponse(userUid, tokens));
     }
 
     /**

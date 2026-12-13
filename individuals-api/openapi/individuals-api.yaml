@@ -8,8 +8,8 @@ info:
 
     Поле `error` в `ErrorResponse` содержит код бизнес-ошибки:
     `VALIDATION_ERROR`, `PASSWORD_MISMATCH`, `UNAUTHORIZED`, `FORBIDDEN`, `INVALID_CREDENTIALS`,
-    `INVALID_REFRESH_TOKEN`, `CONFLICT`, `REGISTRATION_INCONSISTENT`, `EXTERNAL_SERVICE_ERROR`,
-    `EXTERNAL_SERVICE_UNAVAILABLE`, `INTERNAL_ERROR`. Ошибки фреймворка (404, 405, 415) возвращаются
+    `INVALID_REFRESH_TOKEN`, `CONFLICT`, `REGISTRATION_INCONSISTENT`, `KEYCLOAK_UNAVAILABLE`,
+    `EXTERNAL_SERVICE_ERROR`, `EXTERNAL_SERVICE_UNAVAILABLE`, `INTERNAL_ERROR`. Ошибки фреймворка (404, 405, 415) возвращаются
     в том же формате с названием HTTP-статуса в `error`.
   version: 1.0.0
 servers:
@@ -94,10 +94,56 @@ paths:
                 traceId: 803b448a0489f84084905d3093480352
                 details: []
         '502':
-          description: |
-            `REGISTRATION_INCONSISTENT` — доменный пользователь создан, но регистрация в Keycloak
-            не завершилась (несогласованная регистрация). Частичный сбой не скрывается.
+          description: >-
             `EXTERNAL_SERVICE_ERROR` — person-service ответил неожиданной ошибкой, пользователь не создан.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                timestamp: '2026-06-08T10:15:30Z'
+                path: /api/v1/auth/registration
+                status: 502
+                error: EXTERNAL_SERVICE_ERROR
+                message: Внешний сервис вернул ошибку
+                traceId: 803b448a0489f84084905d3093480352
+                details:
+                  - 'service: person-service'
+        '503':
+          description: |
+            `EXTERNAL_SERVICE_UNAVAILABLE` — person-service недоступен, пользователь не создан.
+            `KEYCLOAK_UNAVAILABLE` — учётная запись создана, но получить токены не удалось;
+            пользователь может войти позже.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                externalServiceUnavailable:
+                  value:
+                    timestamp: '2026-06-08T10:15:30Z'
+                    path: /api/v1/auth/registration
+                    status: 503
+                    error: EXTERNAL_SERVICE_UNAVAILABLE
+                    message: Внешний сервис временно недоступен
+                    traceId: 803b448a0489f84084905d3093480352
+                    details:
+                      - 'service: person-service'
+                keycloakUnavailable:
+                  value:
+                    timestamp: '2026-06-08T10:15:30Z'
+                    path: /api/v1/auth/registration
+                    status: 503
+                    error: KEYCLOAK_UNAVAILABLE
+                    message: Keycloak временно недоступен
+                    traceId: 803b448a0489f84084905d3093480352
+                    details:
+                      - 'service: keycloak'
+        '500':
+          description: |
+            `REGISTRATION_INCONSISTENT` — доменный пользователь создан, но учётная запись в Keycloak
+            не создана или пароль не установлен.
+            `INTERNAL_ERROR` — непредвиденная ошибка сервиса.
           content:
             application/json:
               schema:
@@ -107,26 +153,21 @@ paths:
                   value:
                     timestamp: '2026-06-08T10:15:30Z'
                     path: /api/v1/auth/registration
-                    status: 502
+                    status: 500
                     error: REGISTRATION_INCONSISTENT
                     message: Регистрация завершилась частично, обратитесь в поддержку
                     traceId: 803b448a0489f84084905d3093480352
                     details:
                       - 'userId: 3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e'
-                externalServiceError:
+                internalError:
                   value:
                     timestamp: '2026-06-08T10:15:30Z'
                     path: /api/v1/auth/registration
-                    status: 502
-                    error: EXTERNAL_SERVICE_ERROR
-                    message: Внешний сервис вернул ошибку
+                    status: 500
+                    error: INTERNAL_ERROR
+                    message: Внутренняя ошибка сервиса
                     traceId: 803b448a0489f84084905d3093480352
-                    details:
-                      - 'service: person-service'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
+                    details: []
   /api/v1/auth/login:
     post:
       tags: [auth]
