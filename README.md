@@ -143,7 +143,7 @@ curl -X POST http://localhost:8081/api/v1/auth/refresh-token \
 
 # Текущий пользователь -> 200
 curl http://localhost:8081/api/v1/auth/me -H "Authorization: Bearer <jwt>"
-# {"userId":"3d6f3532-...","keycloakUserId":"6d4a6249-...","email":"user@example.com",
+# {"userId":"3d6f3532-...","email":"user@example.com",
 #  "firstName":"Ivan","lastName":"Ivanov","roles":["USER"],"emailVerified":false}
 ```
 

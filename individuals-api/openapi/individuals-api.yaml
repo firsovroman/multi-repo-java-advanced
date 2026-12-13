@@ -283,7 +283,6 @@ paths:
                 $ref: '#/components/schemas/CurrentUserResponse'
               example:
                 userId: 3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e
-                keycloakUserId: 6d4a6249-75d8-4b8d-aee8-c2f6ddafaa11
                 email: user@example.com
                 firstName: Ivan
                 lastName: Ivanov
@@ -305,6 +304,10 @@ paths:
                 details: []
         '500':
           $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -435,13 +438,11 @@ components:
           example: Bearer
     CurrentUserResponse:
       type: object
-      required: [userId, keycloakUserId, email, roles, emailVerified]
+      required: [userId, email, roles, emailVerified]
       properties:
         userId:
           type: string
           format: uuid
-        keycloakUserId:
-          type: string
         email:
           type: string
         firstName:

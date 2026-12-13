@@ -10,6 +10,7 @@ import com.paymentplatform.individuals.error.InconsistentRegistrationException;
 import com.paymentplatform.individuals.error.InvalidAccessTokenException;
 import com.paymentplatform.individuals.error.KeycloakUnavailableException;
 import com.paymentplatform.individuals.error.PasswordMismatchException;
+import com.paymentplatform.individuals.error.PersonNotFoundException;
 import com.paymentplatform.individuals.gateway.PersonGateway;
 import com.paymentplatform.individuals.keycloak.KeycloakCalls;
 import com.paymentplatform.individuals.keycloak.KeycloakGateway;
@@ -88,15 +89,20 @@ public class AuthService {
         if (userUid == null) {
             return Mono.error(new InvalidAccessTokenException());
         }
-        CurrentUserResponse response = new CurrentUserResponse()
-                .userId(userUid)
-                .keycloakUserId(jwt.getSubject())
-                .email(jwt.getClaimAsString("email"))
-                .firstName(jwt.getClaimAsString("given_name"))
-                .lastName(jwt.getClaimAsString("family_name"))
-                .roles(KeycloakJwtClaims.realmRoles(jwt))
-                .emailVerified(Boolean.TRUE.equals(jwt.getClaimAsBoolean("email_verified")));
-        return LogContext.putUserUid(userUid).thenReturn(response);
+        return LogContext.putUserUid(userUid)
+                .then(personGateway.getPersonByUserUid(userUid))
+                .doOnError(PersonNotFoundException.class, e -> log.atError()
+                        .setCause(e)
+                        .addKeyValue("event", "PERSON_NOT_FOUND")
+                        .addKeyValue(LogContext.USER_UID, userUid)
+                        .log("Domain user {} from valid access token was not found in person-service", userUid))
+                .map(person -> new CurrentUserResponse()
+                        .userId(userUid)
+                        .email(jwt.getClaimAsString("email"))
+                        .firstName(person.getFirstName())
+                        .lastName(person.getLastName())
+                        .roles(KeycloakJwtClaims.realmRoles(jwt))
+                        .emailVerified(Boolean.TRUE.equals(jwt.getClaimAsBoolean("email_verified"))));
     }
 
     private Mono<TokenResponse> doRegister(RegistrationRequest request) {

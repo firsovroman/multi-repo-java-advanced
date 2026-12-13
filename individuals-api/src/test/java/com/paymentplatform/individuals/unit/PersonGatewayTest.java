@@ -3,11 +3,13 @@ package com.paymentplatform.individuals.unit;
 import com.paymentplatform.individuals.error.EmailAlreadyExistsException;
 import com.paymentplatform.individuals.error.ExternalServiceException;
 import com.paymentplatform.individuals.error.ExternalServiceUnavailableException;
+import com.paymentplatform.individuals.error.PersonNotFoundException;
 import com.paymentplatform.individuals.gateway.PersonGateway;
 import com.paymentplatform.individuals.metrics.ExternalCallMetrics;
 import com.paymentplatform.person.client.api.PersonsApi;
 import com.paymentplatform.person.client.model.PersonRegistrationRequest;
 import com.paymentplatform.person.client.model.PersonRegistrationResponse;
+import com.paymentplatform.person.client.model.PersonResponse;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -62,6 +64,30 @@ class PersonGatewayTest {
                 .verifyComplete();
         assertThat(meterRegistry.get(ExternalCallMetrics.PERSON_SERVICE)
                 .tag("operation", "register_person").tag("outcome", "success").timer().count()).isEqualTo(1);
+    }
+
+    @Test
+    void getPersonByUserUidReturnsPersonAndRecordsTimer() {
+        UUID userUid = UUID.randomUUID();
+        PersonResponse person = new PersonResponse(userUid, "user@example.com", "Ivan", "Ivanov", false);
+        when(personsApi.getPersonByUserUid(userUid)).thenReturn(Mono.just(person));
+
+        StepVerifier.create(gateway.getPersonByUserUid(userUid))
+                .expectNext(person)
+                .verifyComplete();
+        assertThat(meterRegistry.get(ExternalCallMetrics.PERSON_SERVICE)
+                .tag("operation", "get_person_by_user_uid").tag("outcome", "success").timer().count()).isEqualTo(1);
+    }
+
+    @Test
+    void missingPersonIsTranslatedToInternalError() {
+        UUID userUid = UUID.randomUUID();
+        when(personsApi.getPersonByUserUid(userUid)).thenReturn(Mono.error(responseError(HttpStatus.NOT_FOUND)));
+
+        StepVerifier.create(gateway.getPersonByUserUid(userUid))
+                .expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(PersonNotFoundException.class,
+                        ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR)))
+                .verify();
     }
 
     @Test

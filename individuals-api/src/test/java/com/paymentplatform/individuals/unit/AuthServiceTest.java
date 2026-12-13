@@ -15,11 +15,13 @@ import com.paymentplatform.individuals.error.InvalidCredentialsException;
 import com.paymentplatform.individuals.error.InvalidRefreshTokenException;
 import com.paymentplatform.individuals.error.KeycloakUnavailableException;
 import com.paymentplatform.individuals.error.PasswordMismatchException;
+import com.paymentplatform.individuals.error.PersonNotFoundException;
 import com.paymentplatform.individuals.gateway.PersonGateway;
 import com.paymentplatform.individuals.keycloak.KeycloakGateway;
 import com.paymentplatform.individuals.keycloak.dto.KeycloakTokenResponse;
 import com.paymentplatform.individuals.metrics.AuthMetrics;
 import com.paymentplatform.individuals.service.AuthService;
+import com.paymentplatform.person.client.model.PersonResponse;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,6 +29,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -42,10 +46,11 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-@ExtendWith(MockitoExtension.class)
+@ExtendWith({MockitoExtension.class, OutputCaptureExtension.class})
 class AuthServiceTest {
 
     private static final String EMAIL = "user@example.com";
@@ -271,27 +276,47 @@ class AuthServiceTest {
     }
 
     @Test
-    void currentUserIsBuiltFromValidBearerToken() {
+    void currentUserCombinesTokenClaimsWithPersonProfile() {
         // UT-ME-001
         Jwt jwt = jwt(Map.of(
                 "user_uid", USER_UID.toString(),
                 "email", EMAIL,
-                "given_name", "Ivan",
-                "family_name", "Ivanov",
+                "given_name", "StaleName",
+                "family_name", "StaleLastName",
                 "email_verified", false,
                 "realm_access", Map.of("roles", List.of("default-roles-payment-platform", "offline_access",
                         "uma_authorization", "USER"))));
+        when(personGateway.getPersonByUserUid(USER_UID))
+                .thenReturn(Mono.just(new PersonResponse(USER_UID, "person@example.com", "Ivan", "Ivanov", false)));
 
         CurrentUserResponse me = authService.currentUser(jwt).block();
 
         assertThat(me).isNotNull();
         assertThat(me.getUserId()).isEqualTo(USER_UID);
-        assertThat(me.getKeycloakUserId()).isEqualTo(KEYCLOAK_USER_ID);
         assertThat(me.getEmail()).isEqualTo(EMAIL);
         assertThat(me.getFirstName()).isEqualTo("Ivan");
         assertThat(me.getLastName()).isEqualTo("Ivanov");
         assertThat(me.getRoles()).containsExactly("USER");
         assertThat(me.getEmailVerified()).isFalse();
+        verify(personGateway).getPersonByUserUid(USER_UID);
+    }
+
+    @Test
+    void currentUserWithMissingPersonLogsErrorAndReturnsInternalError(CapturedOutput output) {
+        Jwt jwt = jwt(Map.of("user_uid", USER_UID.toString(), "email", EMAIL));
+        when(personGateway.getPersonByUserUid(USER_UID))
+                .thenReturn(Mono.error(new PersonNotFoundException(null)));
+
+        StepVerifier.create(authService.currentUser(jwt))
+                .expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(PersonNotFoundException.class,
+                        ex -> {
+                            assertThat(ex.getStatus()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+                            assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.INTERNAL_ERROR);
+                        }))
+                .verify();
+
+        assertThat(output).contains("ERROR")
+                .contains("Domain user " + USER_UID + " from valid access token was not found in person-service");
     }
 
     private static RegistrationRequest registration(String email, String password, String confirmPassword) {

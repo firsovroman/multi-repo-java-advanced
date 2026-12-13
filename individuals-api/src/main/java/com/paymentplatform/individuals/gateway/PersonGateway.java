@@ -3,10 +3,12 @@ package com.paymentplatform.individuals.gateway;
 import com.paymentplatform.individuals.error.EmailAlreadyExistsException;
 import com.paymentplatform.individuals.error.ExternalServiceException;
 import com.paymentplatform.individuals.error.ExternalServiceUnavailableException;
+import com.paymentplatform.individuals.error.PersonNotFoundException;
 import com.paymentplatform.individuals.metrics.ExternalCallMetrics;
 import com.paymentplatform.person.client.api.PersonsApi;
 import com.paymentplatform.person.client.model.PersonRegistrationRequest;
 import com.paymentplatform.person.client.model.PersonRegistrationResponse;
+import com.paymentplatform.person.client.model.PersonResponse;
 import org.springframework.core.codec.DecodingException;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.UnsupportedMediaTypeException;
@@ -42,6 +44,12 @@ public class PersonGateway {
                 .mapNotNull(PersonRegistrationResponse::getUserId)
                 .switchIfEmpty(Mono.error(() -> new ExternalServiceException(SERVICE,
                         new IllegalStateException("person-service returned no userId"))));
+    }
+
+    public Mono<PersonResponse> getPersonByUserUid(UUID userUid) {
+        Mono<PersonResponse> request = Mono.defer(() -> personsApi.getPersonByUserUid(userUid))
+                .onErrorMap(WebClientResponseException.NotFound.class, PersonNotFoundException::new);
+        return call("get_person_by_user_uid", request);
     }
 
     private <T> Mono<T> call(String operation, Mono<T> call) {

@@ -10,6 +10,7 @@ import com.paymentplatform.individuals.error.GlobalExceptionHandler;
 import com.paymentplatform.individuals.error.InconsistentRegistrationException;
 import com.paymentplatform.individuals.error.InvalidCredentialsException;
 import com.paymentplatform.individuals.error.PasswordMismatchException;
+import com.paymentplatform.individuals.error.PersonNotFoundException;
 import com.paymentplatform.individuals.security.JsonSecurityErrorHandler;
 import com.paymentplatform.individuals.security.SecurityConfig;
 import com.paymentplatform.individuals.service.AuthService;
@@ -190,7 +191,7 @@ class AuthControllerTest {
     void meWithValidTokenReturnsCurrentUser() {
         // UT-ME-001 на уровне HTTP
         when(authService.currentUser(any(Jwt.class))).thenReturn(Mono.just(new CurrentUserResponse()
-                .userId(USER_UID).keycloakUserId("kc-id").email("user@example.com")
+                .userId(USER_UID).email("user@example.com")
                 .firstName("Ivan").lastName("Ivanov").roles(List.of("USER")).emailVerified(false)));
 
         webTestClient.mutateWith(mockJwt().jwt(token -> token.subject("kc-id")))
@@ -199,8 +200,20 @@ class AuthControllerTest {
                 .expectStatus().isOk()
                 .expectBody()
                 .jsonPath("$.userId").isEqualTo(USER_UID.toString())
-                .jsonPath("$.keycloakUserId").isEqualTo("kc-id")
+                .jsonPath("$.keycloakUserId").doesNotExist()
                 .jsonPath("$.roles[0]").isEqualTo("USER");
+    }
+
+    @Test
+    void meWithMissingPersonReturns500() {
+        when(authService.currentUser(any(Jwt.class))).thenReturn(Mono.error(new PersonNotFoundException(null)));
+
+        webTestClient.mutateWith(mockJwt())
+                .get().uri("/api/v1/auth/me")
+                .exchange()
+                .expectStatus().isEqualTo(500)
+                .expectBody()
+                .jsonPath("$.error").isEqualTo("INTERNAL_ERROR");
     }
 
     @Test
