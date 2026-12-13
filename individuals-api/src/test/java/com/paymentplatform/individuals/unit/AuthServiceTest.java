@@ -139,7 +139,7 @@ class AuthServiceTest {
     }
 
     @Test
-    void keycloakFailureAfterDomainUserCreatedIsReportedAsInconsistentRegistration() {
+    void keycloakFailureAfterDomainUserCreatedIsReportedAsInconsistentRegistration(CapturedOutput output) {
         // UT-REG-004
         when(personGateway.registerPerson(EMAIL, "Ivan", "Ivanov")).thenReturn(Mono.just(USER_UID));
         ExternalServiceUnavailableException keycloakDown = new ExternalServiceUnavailableException("keycloak", null);
@@ -154,6 +154,9 @@ class AuthServiceTest {
                     assertThat(e.getCause()).isSameAs(keycloakDown);
                 }))
                 .verify();
+        assertThat(output)
+                .contains("event=\"REGISTRATION_INCONSISTENT\"", "user_uid=\"" + USER_UID + "\"")
+                .doesNotContain(EMAIL, PASSWORD, TOKENS.accessToken(), TOKENS.refreshToken());
         assertThat(counter("auth.registration.failure")).isEqualTo(1);
         assertThat(counter("auth.registration.success")).isZero();
     }

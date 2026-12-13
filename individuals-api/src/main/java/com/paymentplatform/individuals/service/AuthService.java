@@ -122,9 +122,8 @@ public class AuthService {
                 .onErrorMap(e -> {
                     log.atError()
                             .setCause(e)
-                            .addKeyValue("event", "INCONSISTENT_REGISTRATION")
-                            .addKeyValue(LogContext.USER_UID, userUid)
-                            .addKeyValue("email", email)
+                            .addKeyValue("event", "REGISTRATION_INCONSISTENT")
+                            .addKeyValue("user_uid", userUid)
                             .log("Domain user {} created in person-service, but Keycloak registration failed", userUid);
                     return new InconsistentRegistrationException(userUid, e);
                 })
