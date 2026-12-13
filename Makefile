@@ -59,3 +59,4 @@ test: ## Проверки всех модулей (нужен запущенны
 	cd person-service && sh ./gradlew check
 	cd person-client && sh ./gradlew build publishToMavenLocal
 	cd individuals-api && sh ./gradlew check
+	cd sandbox && sh ./gradlew check
