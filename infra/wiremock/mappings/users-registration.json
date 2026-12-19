@@ -1,0 +1,84 @@
+{
+  "mappings": [
+    {
+      "name": "users: email уже занят",
+      "priority": 1,
+      "request": {
+        "method": "POST",
+        "url": "/api/v1/users/registration",
+        "headers": { "Authorization": { "matches": "^Bearer .+" } },
+        "bodyPatterns": [
+          { "matchesJsonPath": "$[?(@.email == 'taken@example.com')]" }
+        ]
+      },
+      "response": {
+        "status": 409,
+        "headers": { "Content-Type": "application/problem+json" },
+        "jsonBody": {
+          "type": "https://payment-platform.example/problems/email-already-exists",
+          "title": "Conflict",
+          "instance": "/api/v1/users/registration",
+          "status": 409,
+          "code": "EMAIL_ALREADY_EXISTS",
+          "detail": "Пользователь с таким email уже существует",
+          "traceId": "{{request.headers.traceparent}}",
+          "details": []
+        },
+        "transformers": ["response-template"]
+      }
+    },
+    {
+      "name": "users: новый доменный пользователь",
+      "priority": 5,
+      "request": {
+        "method": "POST",
+        "url": "/api/v1/users/registration",
+        "headers": {
+          "Authorization": { "matches": "^Bearer .+" },
+          "Content-Type": { "contains": "application/json" }
+        },
+        "bodyPatterns": [
+          { "matchesJsonPath": "$.email" },
+          { "matchesJsonPath": "$.firstName" },
+          { "matchesJsonPath": "$.lastName" }
+        ]
+      },
+      "response": {
+        "status": 201,
+        "headers": { "Content-Type": "application/json" },
+        "jsonBody": {
+          "id": "{{randomValue type='UUID'}}",
+          "email": "{{jsonPath request.body '$.email'}}",
+          "firstName": "{{jsonPath request.body '$.firstName'}}",
+          "lastName": "{{jsonPath request.body '$.lastName'}}",
+          "filled": false,
+          "createdAt": "{{now}}",
+          "updatedAt": "{{now}}"
+        },
+        "transformers": ["response-template"]
+      }
+    },
+    {
+      "name": "users: некорректный запрос",
+      "priority": 10,
+      "request": {
+        "method": "POST",
+        "url": "/api/v1/users/registration"
+      },
+      "response": {
+        "status": 400,
+        "headers": { "Content-Type": "application/problem+json" },
+        "jsonBody": {
+          "type": "https://payment-platform.example/problems/validation-failed",
+          "title": "Bad Request",
+          "instance": "/api/v1/users/registration",
+          "status": 400,
+          "code": "VALIDATION_FAILED",
+          "detail": "Ошибка валидации запроса",
+          "traceId": "",
+          "details": []
+        }
+      }
+    }
+  ]
+}

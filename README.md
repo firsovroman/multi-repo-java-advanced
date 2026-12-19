@@ -8,47 +8,47 @@ Payment Platform — модуль 1: individuals-api.
 
 ## Структура монорепозитория
 
-Корень — не Gradle-проект. У каждого модуля свой Gradle Wrapper; модули зависят друг от друга
-только через опубликованные артефакты (`com.paymentplatform:person-client`).
+Каждый сервисный модуль является независимой Gradle-сборкой. Модули зависят друг от друга только через
+опубликованные артефакты (`com.paymentplatform:person-client`). Правила работы с репозиторием — в [AGENTS.md](AGENTS.md).
 
 | Путь | Назначение |
 |---|---|
 | `gradle/libs.versions.toml` | общий каталог версий, подключается каждым модулем |
-| `person-service/openapi/person-service.yaml` | финальный контракт сервиса пользователей |
+| `person-service/openapi/person-service.yaml` | пять операций `/api/v1/users` и deprecated-операции совместимости |
 | `person-service/src/main/resources/db/migration` | миграции Flyway для модуля 2 |
-| `person-client/` | HTTP Service Client (`@HttpExchange`) и DTO, сгенерированные из `person-service.yaml` |
-| `individuals-api/` | оркестратор аутентификации; контракт — `individuals-api/openapi/individuals-api.yaml` |
+| `person-client/` | синхронный HTTP Service Client (`@HttpExchange`, RestClient) и DTO |
+| `individuals-api/` | Spring MVC-оркестратор; контракт — `individuals-api/openapi/individuals-api.yaml` |
 | `individuals-api/src/main/resources/realm/realm-export.json` | realm Keycloak `payment-platform` |
-| `infra/alloy`, `infra/prometheus`, `infra/loki`, `infra/tempo` | сбор и хранение телеметрии (см. «Наблюдаемость») |
+| `infra/alloy`, `infra/prometheus`, `infra/loki`, `infra/tempo` | сбор и хранение телеметрии |
 | `infra/grafana` | provisioning источников данных и дашборды |
-| `infra/wiremock` | заглушка person-service: mapping-и в `mappings/*.json` |
-| `postman/individuals-api.postman_collection.json` | ручная проверка сценариев |
-| `insomnia/individuals-api.insomnia.yaml` | то же для Insomnia (Import → файл) |
-| `insomnia/person-service.insomnia.yaml` | проверка контракта person-service в Insomnia (на стенде — заглушка WireMock, порт 8082) |
+| `infra/wiremock` | заглушка всех пяти операций person-service |
+| `postman/`, `insomnia/` | ручные проверки сценариев |
 | `docker-compose.yml`, `Makefile` | локальный стенд и команды управления им |
-| `scripts/healthcheck.sh` | проверка, что стенд поднялся (`make health`) |
+| `scripts/healthcheck.sh` | проверка стенда (`make health`) |
+| `.env.example` | имена обязательных переменных без значений |
 
 ## Требования
 
 - Docker Engine + Docker Compose v2 (на Windows — Docker Desktop с WSL2);
-- JDK 17+ для запуска Gradle при отдельной публикации person-client, сборке и тестах вне Docker
-  (JDK 25 Gradle скачает сам: toolchain + foojay);
-- GNU Make и bash. На Windows — Git Bash или WSL, а `make` ставится отдельно, например
-  `winget install ezwinports.make`. Без make подойдут команды `docker compose` из Makefile;
-- свободные порты: 3000, 3100, 3200, 4317, 4318, 5433, 5434, 8080, 8081, 8082, 8091, 9090, 12345.
+- JDK 17+ для запуска Gradle (JDK 25 скачивается через toolchain + foojay);
+- GNU Make и bash. На Windows — Git Bash или WSL, `make` ставится отдельно, например
+  `winget install ezwinports.make`;
+- свободные порты: 3000, 8080, 8081, 8082, 8091, 9090. PostgreSQL, Loki, Tempo и Alloy доступны
+  только внутри Docker-сети.
 
 ## Быстрый старт
 
 ```bash
-make nexus           # запустить хранилище артефактов и дождаться готовности
-make publish-client  # отдельно опубликовать person-client:4.0.0 в maven-releases
-make up              # собрать образ, поднять весь стенд и проверить его (make health)
-make help            # все команды
+cp .env.example .env  # затем заполнить все значения локально; .env не коммитится
+make nexus            # запустить хранилище артефактов и дождаться готовности
+make publish-client   # отдельно опубликовать person-client:5.0.1 в maven-releases
+make up               # собрать образ, поднять весь стенд и проверить его (make health)
+make help             # все команды
 ```
 
-По умолчанию публикация выполняется в `http://localhost:8091/repository/maven-releases/` с фиксированными для учебного
-стенда учётными данными `admin / admin`; они заданы прямо в Makefile и Compose. `make publish-client` запускает Nexus,
-если он ещё не запущен. При повторном запуске стенда публиковать неизменённую версию снова не нужно.
+Makefile читает локальный `.env`; те же переменные можно передать через окружение. Значения паролей
+в Compose и Makefile не заданы. Публикация использует `NEXUS_URL`, `NEXUS_USERNAME` и `NEXUS_PASSWORD`.
+При повторном запуске стенда публиковать неизменённую версию снова не нужно.
 
 `make up` вызывает `docker compose up -d --build`. Dockerfile individuals-api двухстадийный: на JDK собирается
 только `bootJar`, а зафиксированная версия person-client скачивается из Nexus. Итоговый образ на JRE содержит только jar.
@@ -69,14 +69,12 @@ make help            # все команды
 | Сервис | Адрес | Доступ |
 |---|---|---|
 | individuals-api | http://localhost:8081 | — |
-| Nexus | http://localhost:8091 | admin / admin |
-| Keycloak | http://localhost:8080 | admin / admin, realm `payment-platform` |
+| Nexus | http://localhost:8091 | учётные данные из `.env` |
+| Keycloak | http://localhost:8080 | учётные данные из `.env`, realm `payment-platform` |
 | person-service (заглушка WireMock) | http://localhost:8082 | `taken@example.com` всегда даёт 409 |
-| Grafana | http://localhost:3000 | admin / admin, папка дашбордов *Payment Platform* |
-| Alloy | http://localhost:12345 | граф компонентов сбора телеметрии |
+| Grafana | http://localhost:3000 | учётные данные из `.env`, папка *Payment Platform* |
 | Prometheus | http://localhost:9090 | метрики (PromQL) |
-| Loki | http://localhost:3100 | журналы (LogQL), смотреть через Grafana → Explore → Loki |
-| Tempo | http://localhost:3200 | трассы (TraceQL), смотреть через Grafana → Explore → Tempo |
+| Alloy, Loki, Tempo | только Docker-сеть | телеметрия доступна через Grafana |
 
 Сервис `person-migrations` при старте применяет миграции person-service к `person-postgres` и завершается.
 
@@ -97,9 +95,9 @@ make health    # = bash scripts/healthcheck.sh; ждёт готовности д
 | keycloak-postgres, person-postgres | `pg_isready` внутри контейнера |
 | person-migrations | контейнер завершился с кодом 0 |
 | person-service-stub | `GET http://localhost:8082/__admin/health` → `healthy` |
-| Alloy | `GET http://localhost:12345/-/ready` → 200; на http://localhost:12345 все компоненты зелёные |
+| Alloy | `GET http://alloy:12345/-/ready` из контейнера Prometheus |
 | Prometheus | `GET http://localhost:9090/-/ready` → 200 |
-| Loki / Tempo | `GET http://localhost:3100/ready` / `http://localhost:3200/ready` → `ready` |
+| Loki / Tempo | `GET http://loki:3100/ready` / `http://tempo:3200/ready` из Docker-сети |
 | Grafana | `GET http://localhost:3000/api/health` → `"database": "ok"` |
 
 Поступление телеметрии проверяется так:
@@ -126,8 +124,8 @@ make health    # = bash scripts/healthcheck.sh; ждёт готовности д
 | `TRACING_SAMPLING_PROBABILITY` | `0.1` | доля трассируемых запросов; на стенде `1.0` |
 
 Трассировка каждого запроса (`1.0`) нужна только учебному стенду: в эксплуатации трассы собираются по выборке,
-иначе хранилище трасс быстро переполняется. Секреты и пароли стенда (`KEYCLOAK_CLIENT_SECRET`, `*_DB_PASSWORD`,
-`GRAFANA_ADMIN_PASSWORD` и т. д.) можно переопределить переменными окружения или файлом `.env` рядом с `docker-compose.yml`.
+иначе хранилище трасс быстро переполняется. Обязательные секреты стенда перечислены в `.env.example` без значений
+и задаются через локальный `.env` или переменные окружения.
 
 Токен сервисной учётной записи Keycloak (client_credentials) хранится в `TokenContextHolder`, пока не истечёт
 срок его жизни минус 30 с, и используется для Admin REST API и вызовов person-service. Пользовательский токен
@@ -140,7 +138,7 @@ make health    # = bash scripts/healthcheck.sh; ждёт готовности д
 curl -X POST http://localhost:8081/api/v1/auth/registration \
   -H "Content-Type: application/json" \
   -d '{"email":"user@example.com","password":"Str@ngPass!","confirmPassword":"Str@ngPass!","firstName":"Ivan","lastName":"Ivanov"}'
-# {"userId":"3d6f3532-...","accessToken":"<jwt>","refreshToken":"<jwt>","expiresIn":300,"tokenType":"Bearer"}
+# {"userUid":"3d6f3532-...","accessToken":"<jwt>","refreshToken":"<jwt>","expiresIn":300,"tokenType":"Bearer"}
 
 # Вход -> 200
 curl -X POST http://localhost:8081/api/v1/auth/login \
@@ -154,7 +152,7 @@ curl -X POST http://localhost:8081/api/v1/auth/refresh-token \
 
 # Текущий пользователь -> 200
 curl http://localhost:8081/api/v1/auth/me -H "Authorization: Bearer <jwt>"
-# {"userId":"3d6f3532-...","email":"user@example.com",
+# {"userUid":"3d6f3532-...","email":"user@example.com",
 #  "firstName":"Ivan","lastName":"Ivanov","roles":["USER"],"emailVerified":false}
 ```
 
@@ -176,14 +174,18 @@ curl http://localhost:8081/api/v1/auth/me -H "Authorization: Bearer <jwt>"
 | refresh token недействителен | 401 | `INVALID_REFRESH_TOKEN` |
 | нет или неверный Bearer token | 401 | `UNAUTHORIZED` |
 | email уже существует (person-service) | 409 | `EMAIL_ALREADY_EXISTS` |
-| person создан, учётная запись Keycloak не создана | 500 | `REGISTRATION_INCONSISTENT` (+ `userId` в `details`) |
+| person создан, учётная запись Keycloak не создана | 500 | `REGISTRATION_INCONSISTENT` (+ `userUid` в `details`) |
 | внешний сервис вернул неожиданную ошибку | 502 | `EXTERNAL_SERVICE_ERROR` |
 | учётная запись создана, но токены не получены | 503 | `KEYCLOAK_UNAVAILABLE` |
 | person-service недоступен | 503 | `PERSON_SERVICE_UNAVAILABLE` |
 | Keycloak недоступен | 503 | `KEYCLOAK_UNAVAILABLE` |
 
-Проверить частичный сбой: `docker compose stop keycloak`, выполнить регистрацию, затем `docker compose start keycloak`.
-В журнале появится ERROR-запись с `"event":"INCONSISTENT_REGISTRATION"` и `userUid`.
+Проверить частичный сбой без отключения выдачи сервисного токена: вручную создать в realm Keycloak пользователя
+с новым email, затем отправить регистрацию individuals-api с тем же email. WireMock успешно создаст доменного
+пользователя, сервисный токен будет получен, а `POST /admin/realms/.../users` вернёт 409. Ответ —
+`500 REGISTRATION_INCONSISTENT`; в журнале — ERROR с `"event":"REGISTRATION_INCONSISTENT"` и `user_uid`.
+Остановка Keycloak проверяет другой случай: сервисный токен не выдаётся, person-service не вызывается,
+возвращается `503 KEYCLOAK_UNAVAILABLE` без несогласованной регистрации.
 
 ## Тесты
 
@@ -191,9 +193,11 @@ curl http://localhost:8081/api/v1/auth/me -H "Authorization: Bearer <jwt>"
 person-client и individuals-api текущая версия клиента должна быть опубликована через `make publish-client`.
 
 ```bash
-cd person-service && ./gradlew check    # openApiValidate + IT-DB-001 (Flyway на PostgreSQL)
+cd person-service && ./gradlew check         # openApiValidate + IT-DB-001 (Flyway на PostgreSQL)
 cd person-client  && ./gradlew openApiValidate build
-cd individuals-api && ./gradlew check   # openApiValidate + unit + integration + покрытие ≥ 80 %
+cd individuals-api && ./gradlew check        # openApiValidate + unit + integration + покрытие ≥ 80 %
+# или все модульные проверки одной командой из корня:
+make test
 ```
 
 Отчёт о покрытии: `individuals-api/build/reports/jacoco/test/html/index.html`. Порог 80 % по строкам проверяется
@@ -201,11 +205,13 @@ cd individuals-api && ./gradlew check   # openApiValidate + unit + integration +
 
 | Код | Тест |
 |---|---|
-| UT-REG-001…004, UT-LOG-001/002, UT-REF-001, UT-ME-001 | `unit/AuthServiceTest`, HTTP-уровень — `unit/AuthControllerTest` |
+| UT-REG-001…005, UT-LOG-001/002, UT-REF-001, UT-ME-001 | `unit/AuthServiceTest`, HTTP-уровень — `unit/AuthControllerTest` |
+| границы email и пароля, отказ до внешних вызовов | `unit/AuthControllerTest` |
 | перевод ошибок внешних систем | `unit/PersonGatewayTest`, `unit/KeycloakGatewayTest` |
 | хранение административного токена Keycloak | `unit/KeycloakAdminTokenProviderTest` |
-| IT-KC-001…003, refresh, /me | `integration/KeycloakRegistrationIT` |
-| IT-OBS-001…003 | `integration/ObservabilityIT` |
+| IT-KC-001…003, валидный и недействительный refresh, /me и 404 person-service | `integration/KeycloakRegistrationIT` |
+| задержка и 500 person-service | `integration/KeycloakRegistrationIT` |
+| IT-OBS-001…003, точное значение `auth_registration_total{result="success"}` | `integration/ObservabilityIT` |
 | IT-DB-001 | `person-service: FlywayMigrationIT` |
 
 ## Наблюдаемость
@@ -257,11 +263,11 @@ Nexus 3.97.2 входит в общий Compose и хранит данные в 
 # 1. Запуск хранилища
 make nexus
 
-# 2. Публикация конкретной версии из gradle/libs.versions.toml с admin/admin
+# 2. Публикация версии из gradle/libs.versions.toml с учётными данными из .env
 make publish-client
 # Эквивалент с явными параметрами:
 # cd person-client && NEXUS_URL=http://localhost:8091/repository/maven-releases/ \
-#   NEXUS_USERNAME=admin NEXUS_PASSWORD=admin ./gradlew publish
+#   NEXUS_USERNAME="$NEXUS_USERNAME" NEXUS_PASSWORD="$NEXUS_PASSWORD" ./gradlew publish
 
 # 3. Сборка приложения и запуск стенда
 make build
@@ -270,10 +276,33 @@ make up
 
 Для Docker BuildKit Compose задаёт `NEXUS_BUILD_URL=http://host.docker.internal:8091/repository/maven-releases/`
 и пробрасывает `host.docker.internal` через `host-gateway`. Этот адрес отличается от хостового `NEXUS_URL`, потому что
-`localhost` внутри build-контейнера указывал бы на сам контейнер. Логин и пароль `admin / admin` переданы в Compose
-и Dockerfile непосредственно; такая конфигурация предназначена только для локального учебного стенда.
+`localhost` внутри build-контейнера указывал бы на сам контейнер. Учётные данные передаются из `.env` через build args.
 
 Проверить опубликованную версию можно в Nexus → Browse → `maven-releases` или непосредственно по пути
-`repository/maven-releases/com/paymentplatform/person-client/4.0.0/`. В `maven-releases` повторная публикация той же
+`repository/maven-releases/com/paymentplatform/person-client/5.0.1/`. В `maven-releases` повторная публикация той же
 версии запрещена: после изменения контракта или кода клиента поднимите `person-client` в `gradle/libs.versions.toml`,
 затем снова выполните `make publish-client` перед сборкой individuals-api.
+
+## Разбор черновика OpenAPI (п. 12)
+
+Проверка выявила и исправила следующие расхождения с актуальным заданием:
+
+| Черновик | Исправление |
+|---|---|
+| Три операции `/api/v1/persons`, без PATCH и DELETE | Пять операций `/api/v1/users`: POST registration, GET по id и email, PATCH, DELETE |
+| Создание возвращало только `userId` | `201` возвращает полный `UserResponse` с доменным `id`, `AddressResponse` и `IndividualResponse` |
+| Запросы создания и изменения имели прежние имена | Добавлены `CreateUserRequest` и `UpdateUserRequest` |
+| В ответах individuals-api использовался `userId` | Везде используется `userUid`; Keycloak `sub` наружу не возвращается |
+| Email допускал 255 символов | Ограничение 254 в обоих контрактах и тестах границ |
+| LoginRequest принимал пароль длиной от одного символа | Границы 8–128; длины 7 и 129 отклоняются до Keycloak |
+| 404 person-service содержал `NOT_FOUND` | Код `USER_NOT_FOUND`, тело `application/problem+json` по схеме `Problem` |
+| Описание 503 смешивало этапы регистрации | Разделены сбой сервисного токена до person-service и сбой пользовательских токенов после создания учётной записи |
+| Клиент генерировался реактивным | Синхронный `UsersApi` через RestClient; прежние `/persons` оставлены deprecated для совместимости |
+
+Обе спецификации проходят `openApiValidate`. Изменения клиента опубликованы отдельной версией `person-client:5.0.1`.
+
+## Использование ИИ
+
+В модуле 1 использовался Kimi Code CLI: разбор замечаний ревью, обновление OpenAPI и генератора, переход на
+Spring MVC/RestClient, синхронизация WireMock, тестов и документации. После генерации вручную проверялись сигнатуры
+`UsersApi` и `AuthApi`; по результатам тестов исправлены HTTP/2-настройка WireMock и MVC-конфигурация тестов.

@@ -8,25 +8,25 @@ import com.paymentplatform.individuals.keycloak.TokenContextHolder;
 import com.paymentplatform.individuals.keycloak.dto.KeycloakTokenResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import reactor.core.publisher.Mono;
-import reactor.core.publisher.Sinks;
-import reactor.test.StepVerifier;
 
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/**
- * Хранение административного токена: к token endpoint ходим, только когда токена нет или он истёк.
- */
 class KeycloakAdminTokenProviderTest {
 
     private static final KeycloakProperties PROPERTIES =
@@ -49,9 +49,9 @@ class KeycloakAdminTokenProviderTest {
     void reusesTokenWhileItIsValid() {
         respondWithTokens(300);
 
-        StepVerifier.create(provider.getToken()).expectNext("token-1").verifyComplete();
+        assertThat(provider.getToken()).isEqualTo("token-1");
         clock.advance(Duration.ofSeconds(200));
-        StepVerifier.create(provider.getToken()).expectNext("token-1").verifyComplete();
+        assertThat(provider.getToken()).isEqualTo("token-1");
 
         assertThat(calls).hasValue(1);
         assertThat(holder.validToken(clock.instant())).contains("token-1");
@@ -61,47 +61,56 @@ class KeycloakAdminTokenProviderTest {
     void requestsNewTokenWhenLifetimeMinusMarginHasPassed() {
         respondWithTokens(300);
 
-        StepVerifier.create(provider.getToken()).expectNext("token-1").verifyComplete();
-        // 300 с жизни минус 30 с запаса
+        assertThat(provider.getToken()).isEqualTo("token-1");
         clock.advance(Duration.ofSeconds(270));
-        StepVerifier.create(provider.getToken()).expectNext("token-2").verifyComplete();
+        assertThat(provider.getToken()).isEqualTo("token-2");
 
         assertThat(calls).hasValue(2);
     }
 
     @Test
-    void concurrentCallersShareOneTokenRequest() {
-        Sinks.One<KeycloakTokenResponse> response = Sinks.one();
+    void concurrentCallersShareOneTokenRequest() throws Exception {
+        CountDownLatch requestStarted = new CountDownLatch(1);
+        CountDownLatch releaseResponse = new CountDownLatch(1);
         when(tokenClient.clientCredentials(anyString(), anyString())).thenAnswer(invocation -> {
             calls.incrementAndGet();
-            return response.asMono();
+            requestStarted.countDown();
+            assertThat(releaseResponse.await(5, TimeUnit.SECONDS)).isTrue();
+            return token("shared", 300);
         });
 
-        Mono<String> first = provider.getToken();
-        Mono<String> second = provider.getToken();
-        StepVerifier.create(Mono.zip(first, second))
-                .then(() -> response.tryEmitValue(token("shared", 300)))
-                .assertNext(both -> assertThat(both.getT1()).isEqualTo("shared").isEqualTo(both.getT2()))
-                .verifyComplete();
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<String> first = executor.submit(provider::getToken);
+            assertThat(requestStarted.await(5, TimeUnit.SECONDS)).isTrue();
+            Future<String> second = executor.submit(provider::getToken);
+            releaseResponse.countDown();
 
-        assertThat(calls).hasValue(1);
+            assertThat(first.get(5, TimeUnit.SECONDS)).isEqualTo("shared");
+            assertThat(second.get(5, TimeUnit.SECONDS)).isEqualTo("shared");
+            assertThat(calls).hasValue(1);
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     @Test
     void failureIsNotStored() {
-        when(tokenClient.clientCredentials(anyString(), anyString())).thenAnswer(invocation -> calls.incrementAndGet() == 1
-                ? Mono.error(new ExternalServiceException("keycloak", new IllegalStateException("down")))
-                : Mono.just(token("token-2", 300)));
+        when(tokenClient.clientCredentials(anyString(), anyString())).thenAnswer(invocation -> {
+            if (calls.incrementAndGet() == 1) {
+                throw new ExternalServiceException("keycloak", new IllegalStateException("down"));
+            }
+            return token("token-2", 300);
+        });
 
-        StepVerifier.create(provider.getToken()).expectError(ExternalServiceException.class).verify();
-        StepVerifier.create(provider.getToken()).expectNext("token-2").verifyComplete();
-
+        assertThatThrownBy(provider::getToken).isInstanceOf(ExternalServiceException.class);
+        assertThat(provider.getToken()).isEqualTo("token-2");
         assertThat(calls).hasValue(2);
     }
 
     private void respondWithTokens(long expiresIn) {
         when(tokenClient.clientCredentials(anyString(), anyString()))
-                .thenAnswer(invocation -> Mono.just(token("token-" + calls.incrementAndGet(), expiresIn)));
+                .thenAnswer(invocation -> token("token-" + calls.incrementAndGet(), expiresIn));
     }
 
     private static KeycloakTokenResponse token(String value, long expiresIn) {

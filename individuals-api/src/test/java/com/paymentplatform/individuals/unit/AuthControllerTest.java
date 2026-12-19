@@ -17,17 +17,19 @@ import com.paymentplatform.individuals.security.SecurityConfig;
 import com.paymentplatform.individuals.service.AuthService;
 import io.micrometer.tracing.Tracer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.webflux.test.autoconfigure.WebFluxTest;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.test.web.reactive.server.WebTestClient;
-import reactor.core.publisher.Mono;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 
 import java.time.Instant;
 import java.util.List;
@@ -39,12 +41,14 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockJwt;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/**
- * HTTP-контракт контроллера: коды ответов, формат ошибок и защита /me.
- */
-@WebFluxTest(AuthController.class)
+@WebMvcTest(AuthController.class)
 @Import({SecurityConfig.class, JsonSecurityErrorHandler.class, ErrorResponseFactory.class, GlobalExceptionHandler.class,
         AuthControllerTest.Config.class})
 class AuthControllerTest {
@@ -55,252 +59,229 @@ class AuthControllerTest {
              "firstName":"Ivan","lastName":"Ivanov"}""";
 
     @Autowired
-    private WebTestClient webTestClient;
+    private MockMvc mockMvc;
 
     @MockitoBean
     private AuthService authService;
 
     @MockitoBean
-    private ReactiveJwtDecoder jwtDecoder;
+    private JwtDecoder jwtDecoder;
 
     @MockitoBean
     private AuthMetrics authMetrics;
 
     @Test
-    void registrationReturns201WithTokens() {
-        when(authService.register(any())).thenReturn(Mono.just(new TokenResponse(USER_UID, "access", "refresh", 300L, "Bearer")));
+    void registrationReturns201WithTokens() throws Exception {
+        when(authService.register(any())).thenReturn(new TokenResponse(USER_UID, "access", "refresh", 300L, "Bearer"));
 
-        post("/api/v1/auth/registration", REGISTRATION)
-                .expectStatus().isCreated()
-                .expectBody()
-                .jsonPath("$.userId").isEqualTo(USER_UID.toString())
-                .jsonPath("$.accessToken").isEqualTo("access")
-                .jsonPath("$.refreshToken").isEqualTo("refresh")
-                .jsonPath("$.expiresIn").isEqualTo(300)
-                .jsonPath("$.tokenType").isEqualTo("Bearer");
+        postJson("/api/v1/auth/registration", REGISTRATION)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.userUid").value(USER_UID.toString()))
+                .andExpect(jsonPath("$.accessToken").value("access"))
+                .andExpect(jsonPath("$.refreshToken").value("refresh"))
+                .andExpect(jsonPath("$.expiresIn").value(300))
+                .andExpect(jsonPath("$.tokenType").value("Bearer"));
     }
 
     @Test
-    void passwordMismatchReturns400() {
-        // UT-REG-002 на уровне HTTP
-        when(authService.register(any())).thenReturn(Mono.error(new PasswordMismatchException()));
+    void passwordMismatchReturns400() throws Exception {
+        when(authService.register(any())).thenThrow(new PasswordMismatchException());
 
-        post("/api/v1/auth/registration", REGISTRATION)
-                .expectStatus().isBadRequest()
-                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
-                .expectBody()
-                .jsonPath("$.code").isEqualTo("PASSWORDS_DO_NOT_MATCH")
-                .jsonPath("$.status").isEqualTo(400)
-                .jsonPath("$.instance").isEqualTo("/api/v1/auth/registration")
-                .jsonPath("$.type").exists()
-                .jsonPath("$.title").isEqualTo("Bad Request")
-                .jsonPath("$.detail").exists()
-                .jsonPath("$.traceId").exists();
+        postJson("/api/v1/auth/registration", REGISTRATION)
+                .andExpect(status().isBadRequest())
+                .andExpect(header().string("Content-Type", MediaType.APPLICATION_PROBLEM_JSON_VALUE))
+                .andExpect(jsonPath("$.code").value("PASSWORDS_DO_NOT_MATCH"))
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.instance").value("/api/v1/auth/registration"))
+                .andExpect(jsonPath("$.type").exists())
+                .andExpect(jsonPath("$.title").value("Bad Request"))
+                .andExpect(jsonPath("$.detail").exists())
+                .andExpect(jsonPath("$.traceId").exists());
     }
 
     @Test
-    void invalidRequestReturns400WithValidationDetails() {
-        post("/api/v1/auth/registration", "{\"email\":\"not-an-email\",\"password\":\"short\"}")
-                .expectStatus().isBadRequest()
-                .expectBody()
-                .jsonPath("$.code").isEqualTo("VALIDATION_FAILED")
-                .jsonPath("$.details").isNotEmpty();
+    void invalidRequestReturns400WithValidationDetails() throws Exception {
+        postJson("/api/v1/auth/registration", "{\"email\":\"not-an-email\",\"password\":\"short\"}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.details").isNotEmpty());
 
         verify(authService, never()).register(any());
         verify(authMetrics).registrationRejected();
     }
 
     @Test
-    void emailAtKeycloakLimitIsAccepted() {
-        when(authService.register(any())).thenReturn(Mono.just(new TokenResponse(USER_UID, "access", "refresh", 300L, "Bearer")));
+    void emailAtLimitIsAccepted() throws Exception {
+        when(authService.register(any())).thenReturn(new TokenResponse(USER_UID, "access", "refresh", 300L, "Bearer"));
 
-        post("/api/v1/auth/registration", registration(emailOfLength(255)))
-                .expectStatus().isCreated();
+        postJson("/api/v1/auth/registration", registration(emailOfLength(254)))
+                .andExpect(status().isCreated());
     }
 
     @Test
-    void emailLongerThanKeycloakLimitReturns400WithoutExternalCalls() {
-        // Keycloak ограничивает email 255 символами: длиннее — отказ до person-service, без частичной регистрации
-        post("/api/v1/auth/registration", registration(emailOfLength(256)))
-                .expectStatus().isBadRequest()
-                .expectBody()
-                .jsonPath("$.code").isEqualTo("VALIDATION_FAILED")
-                .jsonPath("$.details[0]").value(detail -> assertThat((String) detail).startsWith("email:"));
+    void emailLongerThanLimitReturns400WithoutExternalCalls() throws Exception {
+        postJson("/api/v1/auth/registration", registration(emailOfLength(255)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.details[0]").value(org.hamcrest.Matchers.startsWith("email:")));
 
         verify(authService, never()).register(any());
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {7, 129})
+    void loginPasswordOutsideBoundariesIsRejectedBeforeKeycloak(int length) throws Exception {
+        String body = "{\"email\":\"user@example.com\",\"password\":\"" + "a".repeat(length) + "\"}";
+
+        postJson("/api/v1/auth/login", body)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.details[0]").value(org.hamcrest.Matchers.startsWith("password:")));
+
+        verify(authService, never()).login(any());
+        verify(authMetrics).loginRejected();
+    }
+
     @Test
-    void malformedJsonReturns400() {
-        post("/api/v1/auth/login", "{")
-                .expectStatus().isBadRequest()
-                .expectBody()
-                .jsonPath("$.code").isEqualTo("VALIDATION_FAILED");
+    void malformedJsonReturns400() throws Exception {
+        postJson("/api/v1/auth/login", "{")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
 
         verify(authMetrics).loginRejected();
     }
 
     @Test
-    void emailConflictReturns409() {
-        // UT-REG-003 на уровне HTTP
-        when(authService.register(any())).thenReturn(Mono.error(new EmailAlreadyExistsException()));
+    void emailConflictReturns409() throws Exception {
+        when(authService.register(any())).thenThrow(new EmailAlreadyExistsException());
 
-        post("/api/v1/auth/registration", REGISTRATION)
-                .expectStatus().isEqualTo(409)
-                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
-                .expectBody()
-                .jsonPath("$.code").isEqualTo("EMAIL_ALREADY_EXISTS")
-                .jsonPath("$.detail").isEqualTo("Пользователь с таким email уже существует");
+        postJson("/api/v1/auth/registration", REGISTRATION)
+                .andExpect(status().isConflict())
+                .andExpect(header().string("Content-Type", MediaType.APPLICATION_PROBLEM_JSON_VALUE))
+                .andExpect(jsonPath("$.code").value("EMAIL_ALREADY_EXISTS"))
+                .andExpect(jsonPath("$.detail").value("Пользователь с таким email уже существует"));
     }
 
     @Test
-    void personServiceUnavailableReturns503WithSpecificCode() {
-        when(authService.register(any())).thenReturn(Mono.error(
-                new ExternalServiceUnavailableException("person-service", null)));
+    void personServiceUnavailableReturns503WithSpecificCode() throws Exception {
+        when(authService.register(any())).thenThrow(new ExternalServiceUnavailableException("person-service", null));
 
-        post("/api/v1/auth/registration", REGISTRATION)
-                .expectStatus().isEqualTo(503)
-                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
-                .expectBody()
-                .jsonPath("$.code").isEqualTo("PERSON_SERVICE_UNAVAILABLE");
+        postJson("/api/v1/auth/registration", REGISTRATION)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("Content-Type", MediaType.APPLICATION_PROBLEM_JSON_VALUE))
+                .andExpect(jsonPath("$.code").value("PERSON_SERVICE_UNAVAILABLE"));
     }
 
     @Test
-    void inconsistentRegistrationReturns500WithUserUid() {
-        // UT-REG-004 на уровне HTTP
-        when(authService.register(any())).thenReturn(Mono.error(new InconsistentRegistrationException(USER_UID,
-                new ExternalServiceUnavailableException("keycloak", null))));
+    void inconsistentRegistrationReturns500WithUserUid() throws Exception {
+        when(authService.register(any())).thenThrow(new InconsistentRegistrationException(USER_UID,
+                new ExternalServiceUnavailableException("keycloak", null)));
 
-        post("/api/v1/auth/registration", REGISTRATION)
-                .expectStatus().isEqualTo(500)
-                .expectBody()
-                .jsonPath("$.code").isEqualTo("REGISTRATION_INCONSISTENT")
-                .jsonPath("$.details[0]").isEqualTo("userId: " + USER_UID);
+        postJson("/api/v1/auth/registration", REGISTRATION)
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value("REGISTRATION_INCONSISTENT"))
+                .andExpect(jsonPath("$.details[0]").value("userUid: " + USER_UID));
     }
 
     @Test
-    void invalidCredentialsReturn401() {
-        // UT-LOG-002 на уровне HTTP
-        when(authService.login(any())).thenReturn(Mono.error(new InvalidCredentialsException()));
+    void invalidCredentialsReturn401() throws Exception {
+        when(authService.login(any())).thenThrow(new InvalidCredentialsException());
 
-        post("/api/v1/auth/login", "{\"email\":\"user@example.com\",\"password\":\"wrong\"}")
-                .expectStatus().isUnauthorized()
-                .expectBody()
-                .jsonPath("$.code").isEqualTo("INVALID_CREDENTIALS");
+        postJson("/api/v1/auth/login", "{\"email\":\"user@example.com\",\"password\":\"wrong-password\"}")
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
     }
 
     @Test
-    void refreshReturns200() {
-        when(authService.refresh(any()))
-                .thenReturn(Mono.just(new TokenResponse(USER_UID, "new-access", "new-refresh", 300L, "Bearer")));
+    void refreshReturns200() throws Exception {
+        when(authService.refresh(any())).thenReturn(new TokenResponse(USER_UID, "new-access", "new-refresh", 300L, "Bearer"));
 
-        post("/api/v1/auth/refresh-token", "{\"refreshToken\":\"refresh\"}")
-                .expectStatus().isOk()
-                .expectBody()
-                .jsonPath("$.accessToken").isEqualTo("new-access");
+        postJson("/api/v1/auth/refresh-token", "{\"refreshToken\":\"refresh\"}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").value("new-access"));
     }
 
     @Test
-    void unexpectedErrorReturns500() {
-        when(authService.refresh(any())).thenReturn(Mono.error(new IllegalStateException("boom")));
+    void unexpectedErrorReturns500() throws Exception {
+        when(authService.refresh(any())).thenThrow(new IllegalStateException("boom"));
 
-        post("/api/v1/auth/refresh-token", "{\"refreshToken\":\"refresh\"}")
-                .expectStatus().is5xxServerError()
-                .expectBody()
-                .jsonPath("$.code").isEqualTo("INTERNAL_ERROR");
+        postJson("/api/v1/auth/refresh-token", "{\"refreshToken\":\"refresh\"}")
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"));
     }
 
     @Test
-    void meWithValidTokenReturnsCurrentUser() {
-        // UT-ME-001 на уровне HTTP
-        when(authService.currentUser(any(Jwt.class))).thenReturn(Mono.just(new CurrentUserResponse()
-                .userId(USER_UID).email("user@example.com")
-                .firstName("Ivan").lastName("Ivanov").roles(List.of("USER")).emailVerified(false)));
+    void meWithValidTokenReturnsCurrentUserWithoutKeycloakIdentifiers() throws Exception {
+        when(authService.currentUser(any(Jwt.class))).thenReturn(new CurrentUserResponse()
+                .userUid(USER_UID).email("user@example.com")
+                .firstName("Ivan").lastName("Ivanov").roles(List.of("USER")).emailVerified(false));
 
-        webTestClient.mutateWith(mockJwt().jwt(token -> token.subject("kc-id")))
-                .get().uri("/api/v1/auth/me")
-                .exchange()
-                .expectStatus().isOk()
-                .expectBody()
-                .jsonPath("$.userId").isEqualTo(USER_UID.toString())
-                .jsonPath("$.keycloakUserId").doesNotExist()
-                .jsonPath("$.roles[0]").isEqualTo("USER");
+        mockMvc.perform(get("/api/v1/auth/me").with(jwt().jwt(token -> token.subject("kc-id")
+                        .claim("user_uid", USER_UID.toString()))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userUid").value(USER_UID.toString()))
+                .andExpect(jsonPath("$.keycloakUserId").doesNotExist())
+                .andExpect(jsonPath("$.sub").doesNotExist())
+                .andExpect(jsonPath("$.roles[0]").value("USER"));
     }
 
     @Test
-    void meWithMissingPersonReturns500() {
-        when(authService.currentUser(any(Jwt.class))).thenReturn(Mono.error(new PersonNotFoundException(null)));
+    void meWithMissingPersonReturns500() throws Exception {
+        when(authService.currentUser(any(Jwt.class))).thenThrow(new PersonNotFoundException(null));
 
-        webTestClient.mutateWith(mockJwt())
-                .get().uri("/api/v1/auth/me")
-                .exchange()
-                .expectStatus().isEqualTo(500)
-                .expectBody()
-                .jsonPath("$.code").isEqualTo("INTERNAL_ERROR");
+        mockMvc.perform(get("/api/v1/auth/me").with(jwt().jwt(token -> token.claim("user_uid", USER_UID.toString()))))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"));
     }
 
     @Test
-    void meWithoutTokenReturns401() {
-        webTestClient.get().uri("/api/v1/auth/me")
-                .exchange()
-                .expectStatus().isUnauthorized()
-                .expectHeader().valueEquals("WWW-Authenticate", "Bearer")
-                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
-                .expectBody()
-                .jsonPath("$.code").isEqualTo("UNAUTHORIZED");
+    void meWithoutTokenReturns401() throws Exception {
+        mockMvc.perform(get("/api/v1/auth/me"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string("WWW-Authenticate", "Bearer"))
+                .andExpect(header().string("Content-Type", MediaType.APPLICATION_PROBLEM_JSON_VALUE))
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
     }
 
     @Test
-    void meWithTokenWithoutUserUidReturns401() {
-        when(jwtDecoder.decode("no-user-uid")).thenReturn(Mono.just(bearerJwt(Map.of("email", "user@example.com"))));
+    void meWithTokenWithoutUserUidReturns401() throws Exception {
+        when(jwtDecoder.decode("no-user-uid")).thenReturn(bearerJwt(Map.of("email", "user@example.com")));
 
-        webTestClient.get().uri("/api/v1/auth/me")
-                .headers(headers -> headers.setBearerAuth("no-user-uid"))
-                .exchange()
-                .expectStatus().isUnauthorized()
-                .expectHeader().valueEquals("WWW-Authenticate", "Bearer")
-                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
-                .expectBody()
-                .jsonPath("$.code").isEqualTo("UNAUTHORIZED");
+        mockMvc.perform(get("/api/v1/auth/me").headers(headers -> headers.setBearerAuth("no-user-uid")))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string("WWW-Authenticate", "Bearer"))
+                .andExpect(header().string("Content-Type", MediaType.APPLICATION_PROBLEM_JSON_VALUE))
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
 
         verify(authService, never()).currentUser(any());
     }
 
     @Test
-    void meWithMalformedUserUidReturns401() {
-        when(jwtDecoder.decode("bad-user-uid")).thenReturn(Mono.just(bearerJwt(Map.of("user_uid", "not-a-uuid"))));
+    void meWithMalformedUserUidReturns401() throws Exception {
+        when(jwtDecoder.decode("bad-user-uid")).thenReturn(bearerJwt(Map.of("user_uid", "not-a-uuid")));
 
-        webTestClient.get().uri("/api/v1/auth/me")
-                .headers(headers -> headers.setBearerAuth("bad-user-uid"))
-                .exchange()
-                .expectStatus().isUnauthorized()
-                .expectBody()
-                .jsonPath("$.code").isEqualTo("UNAUTHORIZED");
+        mockMvc.perform(get("/api/v1/auth/me").headers(headers -> headers.setBearerAuth("bad-user-uid")))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
 
         verify(authService, never()).currentUser(any());
     }
 
     @Test
-    void meWithValidBearerTokenPassesAuthentication() {
-        when(jwtDecoder.decode("valid")).thenReturn(Mono.just(bearerJwt(Map.of("user_uid", USER_UID.toString()))));
-        when(authService.currentUser(any(Jwt.class))).thenReturn(Mono.just(new CurrentUserResponse().userId(USER_UID)));
+    void meWithValidBearerTokenPassesAuthentication() throws Exception {
+        when(jwtDecoder.decode("valid")).thenReturn(bearerJwt(Map.of("user_uid", USER_UID.toString())));
+        when(authService.currentUser(any(Jwt.class))).thenReturn(new CurrentUserResponse().userUid(USER_UID));
 
-        webTestClient.get().uri("/api/v1/auth/me")
-                .headers(headers -> headers.setBearerAuth("valid"))
-                .exchange()
-                .expectStatus().isOk()
-                .expectBody()
-                .jsonPath("$.userId").isEqualTo(USER_UID.toString());
+        mockMvc.perform(get("/api/v1/auth/me").headers(headers -> headers.setBearerAuth("valid")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userUid").value(USER_UID.toString()));
     }
 
     @Test
-    void unknownPathReturnsErrorResponse() {
-        webTestClient.mutateWith(mockJwt())
-                .get().uri("/api/v1/unknown")
-                .exchange()
-                .expectStatus().isNotFound()
-                .expectBody()
-                .jsonPath("$.code").isEqualTo("NOT_FOUND");
+    void unknownPathReturnsErrorResponse() throws Exception {
+        mockMvc.perform(get("/api/v1/unknown").with(jwt().jwt(token -> token.claim("user_uid", USER_UID.toString()))))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
     }
 
     private static Jwt bearerJwt(Map<String, Object> claims) {
@@ -314,10 +295,6 @@ class AuthControllerTest {
         return REGISTRATION.replace("user@example.com", email);
     }
 
-    /**
-     * Синтаксически корректный email заданной длины: локальная часть 64 символа, метки домена не длиннее 63,
-     * чтобы отказ был вызван только ограничением длины, а не форматом.
-     */
     private static String emailOfLength(int length) {
         String local = "a".repeat(64);
         String tld = ".com";
@@ -337,11 +314,8 @@ class AuthControllerTest {
         return email;
     }
 
-    private WebTestClient.ResponseSpec post(String uri, String body) {
-        return webTestClient.post().uri(uri)
-                .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(body)
-                .exchange();
+    private ResultActions postJson(String uri, String body) throws Exception {
+        return mockMvc.perform(post(uri).contentType(MediaType.APPLICATION_JSON).content(body));
     }
 
     @TestConfiguration(proxyBeanMethods = false)

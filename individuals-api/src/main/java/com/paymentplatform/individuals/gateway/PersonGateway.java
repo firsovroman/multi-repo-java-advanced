@@ -5,70 +5,64 @@ import com.paymentplatform.individuals.error.ExternalServiceException;
 import com.paymentplatform.individuals.error.ExternalServiceUnavailableException;
 import com.paymentplatform.individuals.error.PersonNotFoundException;
 import com.paymentplatform.individuals.metrics.ExternalCallMetrics;
-import com.paymentplatform.person.client.api.PersonsApi;
-import com.paymentplatform.person.client.model.PersonRegistrationRequest;
-import com.paymentplatform.person.client.model.PersonRegistrationResponse;
-import com.paymentplatform.person.client.model.PersonResponse;
-import org.springframework.core.codec.DecodingException;
+import com.paymentplatform.person.client.api.UsersApi;
+import com.paymentplatform.person.client.model.CreateUserRequest;
+import com.paymentplatform.person.client.model.UserResponse;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.UnsupportedMediaTypeException;
-import org.springframework.web.reactive.function.client.WebClientRequestException;
-import org.springframework.web.reactive.function.client.WebClientResponseException;
-import reactor.core.publisher.Mono;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 
 import java.util.UUID;
+import java.util.function.Supplier;
 
-/**
- * Шлюз к person-service — источнику доменной истины о пользователе.
- */
 @Component
 public class PersonGateway {
 
     static final String SERVICE = "person-service";
 
-    private final PersonsApi personsApi;
+    private final UsersApi usersApi;
     private final ExternalCallMetrics metrics;
 
-    public PersonGateway(PersonsApi personsApi, ExternalCallMetrics metrics) {
-        this.personsApi = personsApi;
+    public PersonGateway(UsersApi usersApi, ExternalCallMetrics metrics) {
+        this.usersApi = usersApi;
         this.metrics = metrics;
     }
 
-    /**
-     * Создаёт доменного пользователя и возвращает его {@code userId}.
-     * Ошибка {@link EmailAlreadyExistsException} — если пользователь с таким email уже есть.
-     */
-    public Mono<UUID> registerPerson(String email, String firstName, String lastName) {
-        PersonRegistrationRequest request = new PersonRegistrationRequest(email, firstName, lastName);
-        return call("register_person", Mono.defer(() -> personsApi.registerPerson(Mono.just(request))))
-                .mapNotNull(PersonRegistrationResponse::getUserId)
-                .switchIfEmpty(Mono.error(() -> new ExternalServiceException(SERVICE,
-                        new IllegalStateException("person-service returned no userId"))));
+    public UUID createUser(String email, String firstName, String lastName) {
+        CreateUserRequest request = new CreateUserRequest(email, firstName, lastName);
+        UserResponse user = call("create_user", () -> usersApi.createUser(request));
+        if (user == null || user.getId() == null) {
+            throw new ExternalServiceException(SERVICE, new IllegalStateException("person-service returned no user id"));
+        }
+        return user.getId();
     }
 
-    public Mono<PersonResponse> getPersonByUserUid(UUID userUid) {
-        Mono<PersonResponse> request = Mono.defer(() -> personsApi.getPersonByUserUid(userUid))
-                .onErrorMap(WebClientResponseException.NotFound.class, PersonNotFoundException::new);
-        return call("get_person_by_user_uid", request);
+    public UserResponse getUserById(UUID userUid) {
+        return call("get_user_by_id", () -> {
+            try {
+                return usersApi.getUserById(userUid);
+            } catch (HttpClientErrorException.NotFound e) {
+                throw new PersonNotFoundException(e);
+            }
+        });
     }
 
-    private <T> Mono<T> call(String operation, Mono<T> call) {
-        return metrics.record(ExternalCallMetrics.PERSON_SERVICE, operation, call)
-                .onErrorMap(WebClientResponseException.Conflict.class, e -> new EmailAlreadyExistsException())
-                .onErrorMap(PersonGateway::isUnavailable, e -> new ExternalServiceUnavailableException(SERVICE, e))
-                .onErrorMap(WebClientResponseException.class, e -> new ExternalServiceException(SERVICE, e))
-                .onErrorMap(PersonGateway::isUnreadableResponse, e -> new ExternalServiceException(SERVICE, e));
-    }
-
-    /**
-     * Ответ получен, но тело не разбирается: невалидный JSON или неожиданный Content-Type.
-     */
-    private static boolean isUnreadableResponse(Throwable e) {
-        return e instanceof DecodingException || e instanceof UnsupportedMediaTypeException;
-    }
-
-    private static boolean isUnavailable(Throwable e) {
-        return e instanceof WebClientRequestException
-                || e instanceof WebClientResponseException response && response.getStatusCode().is5xxServerError();
+    private <T> T call(String operation, Supplier<T> call) {
+        try {
+            return metrics.record(ExternalCallMetrics.PERSON_SERVICE, operation, call);
+        } catch (HttpClientErrorException.Conflict e) {
+            throw new EmailAlreadyExistsException();
+        } catch (ResourceAccessException e) {
+            throw new ExternalServiceUnavailableException(SERVICE, e);
+        } catch (RestClientResponseException e) {
+            if (e.getStatusCode().is5xxServerError()) {
+                throw new ExternalServiceUnavailableException(SERVICE, e);
+            }
+            throw new ExternalServiceException(SERVICE, e);
+        } catch (RestClientException e) {
+            throw new ExternalServiceException(SERVICE, e);
+        }
     }
 }

@@ -1,0 +1,45 @@
+{
+  "mappings": [
+    {
+      "name": "users: изменение пользователя",
+      "request": {
+        "method": "PATCH",
+        "urlPathPattern": "/api/v1/users/[0-9a-fA-F-]{36}",
+        "headers": {
+          "Authorization": { "matches": "^Bearer .+" },
+          "Content-Type": { "contains": "application/json" }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": { "Content-Type": "application/json" },
+        "jsonBody": {
+          "id": "{{request.path.[3]}}",
+          "email": "user@example.com",
+          "firstName": "{{jsonPath request.body '$.firstName' default='Ivan'}}",
+          "lastName": "{{jsonPath request.body '$.lastName' default='Ivanov'}}",
+          "filled": true,
+          "address": {
+            "id": "7f0f0d84-6ca6-4db0-a4f4-c1f0bf8f07f0",
+            "countryId": 1,
+            "addressLine": "{{jsonPath request.body '$.address.addressLine'}}",
+            "zipCode": "{{jsonPath request.body '$.address.zipCode'}}",
+            "city": "{{jsonPath request.body '$.address.city'}}",
+            "state": "{{jsonPath request.body '$.address.state'}}",
+            "createdAt": "2026-06-08T10:15:30Z",
+            "updatedAt": "{{now}}"
+          },
+          "individual": {
+            "id": "5c5563e8-e4d3-4db1-a2f7-ee6a8c6cbe45",
+            "passportNumber": "{{jsonPath request.body '$.individual.passportNumber'}}",
+            "phoneNumber": "{{jsonPath request.body '$.individual.phoneNumber'}}",
+            "status": "NEW"
+          },
+          "createdAt": "2026-06-08T10:15:30Z",
+          "updatedAt": "{{now}}"
+        },
+        "transformers": ["response-template"]
+      }
+    }
+  ]
+}

@@ -17,11 +17,11 @@ import com.paymentplatform.individuals.error.KeycloakUnavailableException;
 import com.paymentplatform.individuals.error.PasswordMismatchException;
 import com.paymentplatform.individuals.error.PersonNotFoundException;
 import com.paymentplatform.individuals.gateway.PersonGateway;
+import com.paymentplatform.individuals.keycloak.AuthTokens;
 import com.paymentplatform.individuals.keycloak.KeycloakGateway;
-import com.paymentplatform.individuals.keycloak.dto.KeycloakTokenResponse;
 import com.paymentplatform.individuals.metrics.AuthMetrics;
 import com.paymentplatform.individuals.service.AuthService;
-import com.paymentplatform.person.client.model.PersonResponse;
+import com.paymentplatform.person.client.model.UserResponse;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,17 +34,18 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
-import reactor.core.publisher.Mono;
-import reactor.test.StepVerifier;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -57,15 +58,14 @@ class AuthServiceTest {
     private static final String PASSWORD = "Str@ngPass!";
     private static final UUID USER_UID = UUID.fromString("3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e");
     private static final String KEYCLOAK_USER_ID = "6d4a6249-75d8-4b8d-aee8-c2f6ddafaa11";
-    private static final KeycloakTokenResponse TOKENS =
-            new KeycloakTokenResponse("access-token", "refresh-token", 300, "Bearer");
+    private static final AuthTokens TOKENS = new AuthTokens("access-token", "refresh-token", 300, "Bearer");
 
     @Mock
     private PersonGateway personGateway;
     @Mock
     private KeycloakGateway keycloakGateway;
     @Mock
-    private ReactiveJwtDecoder jwtDecoder;
+    private JwtDecoder jwtDecoder;
 
     private SimpleMeterRegistry meterRegistry;
     private AuthService authService;
@@ -78,23 +78,17 @@ class AuthServiceTest {
 
     @Test
     void validRegistrationCallsPersonServiceThenKeycloakAndReturnsTokens() {
-        // UT-REG-001
-        when(personGateway.registerPerson(EMAIL, "Ivan", "Ivanov")).thenReturn(Mono.just(USER_UID));
-        when(keycloakGateway.createUser(EMAIL, "Ivan", "Ivanov", PASSWORD, USER_UID)).thenReturn(Mono.empty());
+        when(personGateway.createUser(EMAIL, "Ivan", "Ivanov")).thenReturn(USER_UID);
+        when(keycloakGateway.login(EMAIL, PASSWORD)).thenReturn(TOKENS);
 
-        when(keycloakGateway.login(EMAIL, PASSWORD)).thenReturn(Mono.just(TOKENS));
-
-        TokenResponse response = authService.register(registration(" User@Example.com ", PASSWORD, PASSWORD)).block();
+        TokenResponse response = authService.register(registration(" User@Example.com ", PASSWORD, PASSWORD));
 
         InOrder order = inOrder(personGateway, keycloakGateway);
-        order.verify(personGateway).registerPerson(EMAIL, "Ivan", "Ivanov");
+        order.verify(personGateway).createUser(EMAIL, "Ivan", "Ivanov");
         order.verify(keycloakGateway).createUser(EMAIL, "Ivan", "Ivanov", PASSWORD, USER_UID);
-
         order.verify(keycloakGateway).login(EMAIL, PASSWORD);
         order.verifyNoMoreInteractions();
-
-        assertThat(response).isNotNull();
-        assertThat(response.getUserId()).isEqualTo(USER_UID);
+        assertThat(response.getUserUid()).isEqualTo(USER_UID);
         assertThat(response.getAccessToken()).isEqualTo("access-token");
         assertThat(response.getRefreshToken()).isEqualTo("refresh-token");
         assertThat(response.getExpiresIn()).isEqualTo(300);
@@ -106,20 +100,10 @@ class AuthServiceTest {
     }
 
     @Test
-    void registrationIsLazyUntilSubscribed() {
-        authService.register(registration(EMAIL, PASSWORD, PASSWORD));
-
-        verifyNoInteractions(personGateway, keycloakGateway);
-        assertThat(counter("auth.registration")).isZero();
-    }
-
-    @Test
     void passwordMismatchIsRejectedWithoutExternalCalls() {
-        // UT-REG-002
-        StepVerifier.create(authService.register(registration(EMAIL, PASSWORD, "Other@Pass1")))
-                .expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(PasswordMismatchException.class,
-                        ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST)))
-                .verify();
+        assertThatThrownBy(() -> authService.register(registration(EMAIL, PASSWORD, "Other@Pass1")))
+                .isInstanceOfSatisfying(PasswordMismatchException.class,
+                        e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
 
         verifyNoInteractions(personGateway, keycloakGateway);
         assertThat(counter("auth.registration", "rejected")).isEqualTo(1);
@@ -128,13 +112,11 @@ class AuthServiceTest {
 
     @Test
     void emailConflictInPersonServiceDoesNotReachKeycloak() {
-        // UT-REG-003
-        when(personGateway.registerPerson(EMAIL, "Ivan", "Ivanov")).thenReturn(Mono.error(new EmailAlreadyExistsException()));
+        when(personGateway.createUser(EMAIL, "Ivan", "Ivanov")).thenThrow(new EmailAlreadyExistsException());
 
-        StepVerifier.create(authService.register(registration(EMAIL, PASSWORD, PASSWORD)))
-                .expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(EmailAlreadyExistsException.class,
-                        ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.CONFLICT)))
-                .verify();
+        assertThatThrownBy(() -> authService.register(registration(EMAIL, PASSWORD, PASSWORD)))
+                .isInstanceOfSatisfying(EmailAlreadyExistsException.class,
+                        e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
 
         verifyNoInteractions(keycloakGateway);
         assertThat(counter("auth.registration", "rejected")).isEqualTo(1);
@@ -142,23 +124,34 @@ class AuthServiceTest {
     }
 
     @Test
-    void keycloakFailureAfterDomainUserCreatedIsReportedAsInconsistentRegistration(CapturedOutput output) {
-        // UT-REG-004
-        when(personGateway.registerPerson(EMAIL, "Ivan", "Ivanov")).thenReturn(Mono.just(USER_UID));
-        ExternalServiceUnavailableException keycloakDown = new ExternalServiceUnavailableException("keycloak", null);
-        when(keycloakGateway.createUser(EMAIL, "Ivan", "Ivanov", PASSWORD, USER_UID)).thenReturn(Mono.error(keycloakDown));
+    void unavailablePersonServiceDoesNotReachKeycloak() {
+        ExternalServiceUnavailableException unavailable = new ExternalServiceUnavailableException("person-service", null);
+        when(personGateway.createUser(EMAIL, "Ivan", "Ivanov")).thenThrow(unavailable);
 
-        StepVerifier.create(authService.register(registration(EMAIL, PASSWORD, PASSWORD)))
-                .expectErrorSatisfies(error -> assertThat(error).isInstanceOfSatisfying(InconsistentRegistrationException.class, e -> {
+        assertThatThrownBy(() -> authService.register(registration(EMAIL, PASSWORD, PASSWORD)))
+                .isSameAs(unavailable);
+
+        verifyNoInteractions(keycloakGateway);
+        assertThat(counter("auth.registration", "failed")).isEqualTo(1);
+        assertThat(counter("auth.registration", "rejected")).isZero();
+    }
+
+    @Test
+    void keycloakFailureAfterDomainUserCreatedIsReportedAsInconsistentRegistration(CapturedOutput output) {
+        when(personGateway.createUser(EMAIL, "Ivan", "Ivanov")).thenReturn(USER_UID);
+        ExternalServiceUnavailableException keycloakDown = new ExternalServiceUnavailableException("keycloak", null);
+        doThrow(keycloakDown).when(keycloakGateway).createUser(EMAIL, "Ivan", "Ivanov", PASSWORD, USER_UID);
+
+        assertThatThrownBy(() -> authService.register(registration(EMAIL, PASSWORD, PASSWORD)))
+                .isInstanceOfSatisfying(InconsistentRegistrationException.class, e -> {
                     assertThat(e.getStatus()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
                     assertThat(e.getErrorCode()).isEqualTo(ErrorCode.REGISTRATION_INCONSISTENT);
                     assertThat(e.getUserUid()).isEqualTo(USER_UID);
-                    assertThat(e.getDetails()).containsExactly("userId: " + USER_UID);
+                    assertThat(e.getDetails()).containsExactly("userUid: " + USER_UID);
                     assertThat(e.getCause()).isSameAs(keycloakDown);
-                }))
-                .verify();
+                });
         assertThat(output)
-                .contains("event=\"REGISTRATION_INCONSISTENT\"", "user_uid=\"" + USER_UID + "\"")
+                .contains("\"event\":\"REGISTRATION_INCONSISTENT\"", "\"user_uid\":\"" + USER_UID + "\"")
                 .doesNotContain(EMAIL, PASSWORD, TOKENS.accessToken(), TOKENS.refreshToken());
         assertThat(counter("auth.registration", "failed")).isEqualTo(1);
         assertThat(counter("auth.registration", "success")).isZero();
@@ -167,20 +160,16 @@ class AuthServiceTest {
 
     @Test
     void tokenRequestFailureAfterKeycloakUserCreatedIsReportedAsKeycloakUnavailable() {
-        // UT-REG-005
-        when(personGateway.registerPerson(EMAIL, "Ivan", "Ivanov")).thenReturn(Mono.just(USER_UID));
-        when(keycloakGateway.createUser(EMAIL, "Ivan", "Ivanov", PASSWORD, USER_UID)).thenReturn(Mono.empty());
-
+        when(personGateway.createUser(EMAIL, "Ivan", "Ivanov")).thenReturn(USER_UID);
         ExternalServiceUnavailableException keycloakDown = new ExternalServiceUnavailableException("keycloak", null);
-        when(keycloakGateway.login(EMAIL, PASSWORD)).thenReturn(Mono.error(keycloakDown));
+        when(keycloakGateway.login(EMAIL, PASSWORD)).thenThrow(keycloakDown);
 
-        StepVerifier.create(authService.register(registration(EMAIL, PASSWORD, PASSWORD)))
-                .expectErrorSatisfies(error -> assertThat(error).isInstanceOfSatisfying(KeycloakUnavailableException.class, e -> {
+        assertThatThrownBy(() -> authService.register(registration(EMAIL, PASSWORD, PASSWORD)))
+                .isInstanceOfSatisfying(KeycloakUnavailableException.class, e -> {
                     assertThat(e.getStatus()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
                     assertThat(e.getErrorCode()).isEqualTo(ErrorCode.KEYCLOAK_UNAVAILABLE);
                     assertThat(e.getCause()).isSameAs(keycloakDown);
-                }))
-                .verify();
+                });
         assertThat(counter("auth.registration", "failed")).isEqualTo(1);
         assertThat(counter("auth.registration", "success")).isZero();
         assertThat(counter("auth.registration.inconsistent")).isZero();
@@ -188,17 +177,14 @@ class AuthServiceTest {
 
     @Test
     void successfulLoginReturnsTokensAndUserUidFromAccessToken() {
-        // UT-LOG-001
-        when(keycloakGateway.login(EMAIL, PASSWORD)).thenReturn(Mono.just(TOKENS));
-        when(jwtDecoder.decode("access-token")).thenReturn(Mono.just(jwt(Map.of("user_uid", USER_UID.toString()))));
+        when(keycloakGateway.login(EMAIL, PASSWORD)).thenReturn(TOKENS);
+        when(jwtDecoder.decode("access-token")).thenReturn(jwt(Map.of("user_uid", USER_UID.toString())));
 
-        StepVerifier.create(authService.login(new LoginRequest("USER@example.com", PASSWORD)))
-                .assertNext(response -> {
-                    assertThat(response.getUserId()).isEqualTo(USER_UID);
-                    assertThat(response.getAccessToken()).isEqualTo("access-token");
-                    assertThat(response.getRefreshToken()).isEqualTo("refresh-token");
-                })
-                .verifyComplete();
+        TokenResponse response = authService.login(new LoginRequest("USER@example.com", PASSWORD));
+
+        assertThat(response.getUserUid()).isEqualTo(USER_UID);
+        assertThat(response.getAccessToken()).isEqualTo("access-token");
+        assertThat(response.getRefreshToken()).isEqualTo("refresh-token");
         assertThat(counter("auth.login")).isEqualTo(1);
         assertThat(counter("auth.login", "success")).isEqualTo(1);
         assertThat(counter("auth.login", "rejected")).isZero();
@@ -206,97 +192,94 @@ class AuthServiceTest {
     }
 
     @Test
-    void wrongPasswordIsUnauthorized() {
-        // UT-LOG-002
-        when(keycloakGateway.login(EMAIL, "wrong")).thenReturn(Mono.error(new InvalidCredentialsException()));
+    void wrongPasswordIsRejected() {
+        when(keycloakGateway.login(EMAIL, "wrong-password")).thenThrow(new InvalidCredentialsException());
 
-        StepVerifier.create(authService.login(new LoginRequest(EMAIL, "wrong")))
-                .expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(InvalidCredentialsException.class,
-                        ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED)))
-                .verify();
-        assertThat(counter("auth.login")).isEqualTo(1);
+        assertThatThrownBy(() -> authService.login(new LoginRequest(EMAIL, "wrong-password")))
+                .isInstanceOf(InvalidCredentialsException.class);
         assertThat(counter("auth.login", "rejected")).isEqualTo(1);
         assertThat(counter("auth.login", "failed")).isZero();
     }
 
     @Test
-    void refreshReturnsNewAccessToken() {
-        // UT-REF-001
-        KeycloakTokenResponse refreshed = new KeycloakTokenResponse("new-access-token", "new-refresh-token", 300, null);
-        when(keycloakGateway.refresh("refresh-token")).thenReturn(Mono.just(refreshed));
-        when(jwtDecoder.decode("new-access-token")).thenReturn(Mono.just(jwt(Map.of("user_uid", USER_UID.toString()))));
+    void unavailableKeycloakDuringLoginIsFailed() {
+        when(keycloakGateway.login(EMAIL, PASSWORD))
+                .thenThrow(new ExternalServiceUnavailableException("keycloak", null));
 
-        StepVerifier.create(authService.refresh(new RefreshTokenRequest("refresh-token")))
-                .assertNext(response -> {
-                    assertThat(response.getAccessToken()).isEqualTo("new-access-token");
-                    assertThat(response.getRefreshToken()).isEqualTo("new-refresh-token");
-                    assertThat(response.getUserId()).isEqualTo(USER_UID);
-                    assertThat(response.getTokenType()).isEqualTo("Bearer");
-                })
-                .verifyComplete();
-        assertThat(counter("auth.refresh")).isEqualTo(1);
+        assertThatThrownBy(() -> authService.login(new LoginRequest(EMAIL, PASSWORD)))
+                .isInstanceOf(ExternalServiceUnavailableException.class);
+        assertThat(counter("auth.login", "failed")).isEqualTo(1);
+        assertThat(counter("auth.login", "rejected")).isZero();
+    }
+
+    @Test
+    void refreshReturnsNewAccessToken() {
+        AuthTokens refreshed = new AuthTokens("new-access-token", "new-refresh-token", 300, null);
+        when(keycloakGateway.refresh("refresh-token")).thenReturn(refreshed);
+        when(jwtDecoder.decode("new-access-token")).thenReturn(jwt(Map.of("user_uid", USER_UID.toString())));
+
+        TokenResponse response = authService.refresh(new RefreshTokenRequest("refresh-token"));
+
+        assertThat(response.getAccessToken()).isEqualTo("new-access-token");
+        assertThat(response.getRefreshToken()).isEqualTo("new-refresh-token");
+        assertThat(response.getUserUid()).isEqualTo(USER_UID);
+        assertThat(response.getTokenType()).isEqualTo("Bearer");
         assertThat(counter("auth.refresh", "success")).isEqualTo(1);
         assertThat(counter("auth.refresh", "rejected")).isZero();
         assertThat(counter("auth.refresh", "failed")).isZero();
     }
 
     @Test
-    void invalidRefreshTokenIsPropagated() {
-        when(keycloakGateway.refresh("expired")).thenReturn(Mono.error(new InvalidRefreshTokenException()));
+    void invalidRefreshTokenIsRejected() {
+        when(keycloakGateway.refresh("expired")).thenThrow(new InvalidRefreshTokenException());
 
-        StepVerifier.create(authService.refresh(new RefreshTokenRequest("expired")))
-                .expectError(InvalidRefreshTokenException.class)
-                .verify();
+        assertThatThrownBy(() -> authService.refresh(new RefreshTokenRequest("expired")))
+                .isInstanceOf(InvalidRefreshTokenException.class);
         assertThat(counter("auth.refresh", "rejected")).isEqualTo(1);
         assertThat(counter("auth.refresh", "failed")).isZero();
     }
 
     @Test
     void loginWithTokenWithoutUserUidIsExternalServiceError() {
-        when(keycloakGateway.login(any(), any())).thenReturn(Mono.just(TOKENS));
-        when(jwtDecoder.decode("access-token")).thenReturn(Mono.just(jwt(Map.of("email", EMAIL))));
+        when(keycloakGateway.login(any(), any())).thenReturn(TOKENS);
+        when(jwtDecoder.decode("access-token")).thenReturn(jwt(Map.of("email", EMAIL)));
 
-        StepVerifier.create(authService.login(new LoginRequest(EMAIL, PASSWORD)))
-                .expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(ExternalServiceException.class,
-                        ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.BAD_GATEWAY)))
-                .verify();
+        assertThatThrownBy(() -> authService.login(new LoginRequest(EMAIL, PASSWORD)))
+                .isInstanceOfSatisfying(ExternalServiceException.class,
+                        e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_GATEWAY));
         assertThat(counter("auth.login", "failed")).isEqualTo(1);
         assertThat(counter("auth.login", "rejected")).isZero();
     }
 
     @Test
     void refreshWithMalformedUserUidIsExternalServiceError() {
-        when(keycloakGateway.refresh("refresh-token")).thenReturn(Mono.just(TOKENS));
-        when(jwtDecoder.decode("access-token")).thenReturn(Mono.just(jwt(Map.of("user_uid", "not-a-uuid"))));
+        when(keycloakGateway.refresh("refresh-token")).thenReturn(TOKENS);
+        when(jwtDecoder.decode("access-token")).thenReturn(jwt(Map.of("user_uid", "not-a-uuid")));
 
-        StepVerifier.create(authService.refresh(new RefreshTokenRequest("refresh-token")))
-                .expectError(ExternalServiceException.class)
-                .verify();
+        assertThatThrownBy(() -> authService.refresh(new RefreshTokenRequest("refresh-token")))
+                .isInstanceOf(ExternalServiceException.class);
         assertThat(counter("auth.refresh", "failed")).isEqualTo(1);
         assertThat(counter("auth.refresh", "rejected")).isZero();
     }
 
     @Test
     void undecodableAccessTokenFromKeycloakIsExternalServiceError() {
-        when(keycloakGateway.login(any(), any())).thenReturn(Mono.just(TOKENS));
-        when(jwtDecoder.decode("access-token")).thenReturn(Mono.error(new BadJwtException("malformed")));
+        when(keycloakGateway.login(any(), any())).thenReturn(TOKENS);
+        when(jwtDecoder.decode("access-token")).thenThrow(new BadJwtException("malformed"));
 
-        StepVerifier.create(authService.login(new LoginRequest(EMAIL, PASSWORD)))
-                .expectError(ExternalServiceException.class)
-                .verify();
+        assertThatThrownBy(() -> authService.login(new LoginRequest(EMAIL, PASSWORD)))
+                .isInstanceOf(ExternalServiceException.class);
     }
 
     @Test
     void currentUserWithoutUserUidIsUnauthorized() {
-        StepVerifier.create(authService.currentUser(jwt(Map.of("email", EMAIL))))
-                .expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(InvalidAccessTokenException.class,
-                        ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED)))
-                .verify();
+        assertThatThrownBy(() -> authService.currentUser(jwt(Map.of("email", EMAIL))))
+                .isInstanceOfSatisfying(InvalidAccessTokenException.class,
+                        e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED));
     }
 
     @Test
     void currentUserCombinesTokenClaimsWithPersonProfile() {
-        // UT-ME-001
         Jwt jwt = jwt(Map.of(
                 "user_uid", USER_UID.toString(),
                 "email", EMAIL,
@@ -305,41 +288,40 @@ class AuthServiceTest {
                 "email_verified", false,
                 "realm_access", Map.of("roles", List.of("default-roles-payment-platform", "offline_access",
                         "uma_authorization", "USER"))));
-        when(personGateway.getPersonByUserUid(USER_UID))
-                .thenReturn(Mono.just(new PersonResponse(USER_UID, "person@example.com", "Ivan", "Ivanov", false)));
+        when(personGateway.getUserById(USER_UID)).thenReturn(user(USER_UID, "Ivan", "Ivanov"));
 
-        CurrentUserResponse me = authService.currentUser(jwt).block();
+        CurrentUserResponse me = authService.currentUser(jwt);
 
-        assertThat(me).isNotNull();
-        assertThat(me.getUserId()).isEqualTo(USER_UID);
+        assertThat(me.getUserUid()).isEqualTo(USER_UID);
         assertThat(me.getEmail()).isEqualTo(EMAIL);
         assertThat(me.getFirstName()).isEqualTo("Ivan");
         assertThat(me.getLastName()).isEqualTo("Ivanov");
         assertThat(me.getRoles()).containsExactly("USER");
         assertThat(me.getEmailVerified()).isFalse();
-        verify(personGateway).getPersonByUserUid(USER_UID);
+        verify(personGateway).getUserById(USER_UID);
     }
 
     @Test
     void currentUserWithMissingPersonLogsErrorAndReturnsInternalError(CapturedOutput output) {
         Jwt jwt = jwt(Map.of("user_uid", USER_UID.toString(), "email", EMAIL));
-        when(personGateway.getPersonByUserUid(USER_UID))
-                .thenReturn(Mono.error(new PersonNotFoundException(null)));
+        when(personGateway.getUserById(USER_UID)).thenThrow(new PersonNotFoundException(null));
 
-        StepVerifier.create(authService.currentUser(jwt))
-                .expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(PersonNotFoundException.class,
-                        ex -> {
-                            assertThat(ex.getStatus()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
-                            assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.INTERNAL_ERROR);
-                        }))
-                .verify();
-
+        assertThatThrownBy(() -> authService.currentUser(jwt))
+                .isInstanceOfSatisfying(PersonNotFoundException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+                    assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INTERNAL_ERROR);
+                });
         assertThat(output).contains("ERROR")
                 .contains("Domain user " + USER_UID + " from valid access token was not found in person-service");
     }
 
     private static RegistrationRequest registration(String email, String password, String confirmPassword) {
         return new RegistrationRequest(email, password, confirmPassword, "Ivan", "Ivanov");
+    }
+
+    private static UserResponse user(UUID userUid, String firstName, String lastName) {
+        OffsetDateTime now = OffsetDateTime.now();
+        return new UserResponse(userUid, EMAIL, firstName, lastName, false, now, now);
     }
 
     private static Jwt jwt(Map<String, Object> claims) {

@@ -1,20 +1,20 @@
 package com.paymentplatform.individuals.unit;
 
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.client.MappingBuilder;
+import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.paymentplatform.individuals.config.KeycloakProperties;
 import com.paymentplatform.individuals.error.ExternalServiceException;
 import com.paymentplatform.individuals.error.ExternalServiceUnavailableException;
 import com.paymentplatform.individuals.error.InvalidCredentialsException;
 import com.paymentplatform.individuals.error.InvalidRefreshTokenException;
+import com.paymentplatform.individuals.keycloak.AuthTokens;
 import com.paymentplatform.individuals.keycloak.KeycloakAdminTokenProvider;
 import com.paymentplatform.individuals.keycloak.KeycloakCalls;
 import com.paymentplatform.individuals.keycloak.KeycloakGateway;
 import com.paymentplatform.individuals.keycloak.KeycloakTokenClient;
 import com.paymentplatform.individuals.keycloak.TokenContextHolder;
-import com.paymentplatform.individuals.keycloak.dto.KeycloakTokenResponse;
 import com.paymentplatform.individuals.metrics.ExternalCallMetrics;
-import com.github.tomakehurst.wiremock.WireMockServer;
-import com.github.tomakehurst.wiremock.client.MappingBuilder;
-import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,10 +23,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
-import org.springframework.web.reactive.function.client.WebClient;
-import reactor.netty.http.client.HttpClient;
-import reactor.test.StepVerifier;
+import org.springframework.web.client.RestClient;
 
 import java.util.UUID;
 
@@ -38,16 +35,14 @@ import static com.github.tomakehurst.wiremock.client.WireMock.ok;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
-
 import static com.github.tomakehurst.wiremock.client.WireMock.serviceUnavailable;
 import static com.github.tomakehurst.wiremock.client.WireMock.status;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/**
- * Разбор ответов Keycloak и перевод ошибок на заглушке WireMock.
- */
 class KeycloakGatewayTest {
 
     private static final String TOKEN_PATH = "/realms/payment-platform/protocol/openid-connect/token";
@@ -61,25 +56,23 @@ class KeycloakGatewayTest {
 
     @BeforeEach
     void setUp() {
-        server = new WireMockServer(options().dynamicPort());
+        server = new WireMockServer(options().dynamicPort().http2PlainDisabled(true));
         server.start();
-        // Как в приложении: без сжатия ответов (см. HttpClientsConfig)
-        WebClient webClient = WebClient.builder()
-                .clientConnector(new ReactorClientHttpConnector(HttpClient.create().compress(false)))
-                .baseUrl(server.baseUrl())
-                .build();
+        RestClient restClient = RestClient.builder().baseUrl(server.baseUrl()).build();
         KeycloakProperties properties =
                 new KeycloakProperties(server.baseUrl(), "payment-platform", "individuals-api", "secret");
         meterRegistry = new SimpleMeterRegistry();
         KeycloakCalls calls = new KeycloakCalls(new ExternalCallMetrics(meterRegistry));
-        KeycloakTokenClient tokenClient = new KeycloakTokenClient(webClient, properties, calls);
+        KeycloakTokenClient tokenClient = new KeycloakTokenClient(restClient, properties, calls);
         KeycloakAdminTokenProvider adminTokenProvider = new KeycloakAdminTokenProvider(tokenClient, properties, new TokenContextHolder());
-        gateway = new KeycloakGateway(webClient, properties, adminTokenProvider, tokenClient, calls);
+        gateway = new KeycloakGateway(restClient, properties, adminTokenProvider, tokenClient, calls);
     }
 
     @AfterEach
     void tearDown() {
-        server.stop();
+        if (server.isRunning()) {
+            server.stop();
+        }
     }
 
     @Test
@@ -97,8 +90,8 @@ class KeycloakGatewayTest {
                 .withRequestBody(matchingJsonPath("$.credentials[0].temporary", equalTo("false")))
                 .willReturn(created("kc-user-id")));
 
-        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", "Str@ngPass!", userUid))
-                .verifyComplete();
+        assertThatCode(() -> gateway.createUser("user@example.com", "Ivan", "Ivanov", "Str@ngPass!", userUid))
+                .doesNotThrowAnyException();
     }
 
     @Test
@@ -106,9 +99,8 @@ class KeycloakGatewayTest {
         stubAdminToken();
         server.stubFor(post(USERS_PATH).willReturn(created("kc-user-id")));
 
-        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", "Str@ngPass!", UUID.randomUUID())
-                        .then(gateway.createUser("other@example.com", "Petr", "Petrov", "Other@Pass1", UUID.randomUUID())))
-                .verifyComplete();
+        gateway.createUser("user@example.com", "Ivan", "Ivanov", "Str@ngPass!", UUID.randomUUID());
+        gateway.createUser("other@example.com", "Petr", "Petrov", "Other@Pass1", UUID.randomUUID());
 
         server.verify(1, postRequestedFor(urlEqualTo(TOKEN_PATH)));
         server.verify(2, postRequestedFor(urlEqualTo(USERS_PATH)));
@@ -119,8 +111,8 @@ class KeycloakGatewayTest {
         stubAdminToken();
         server.stubFor(post(USERS_PATH).willReturn(aResponse().withStatus(201)));
 
-        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", "Str@ngPass!", UUID.randomUUID()))
-                .verifyComplete();
+        assertThatCode(() -> gateway.createUser("user@example.com", "Ivan", "Ivanov", "Str@ngPass!", UUID.randomUUID()))
+                .doesNotThrowAnyException();
     }
 
     @Test
@@ -128,34 +120,26 @@ class KeycloakGatewayTest {
         stubAdminToken();
         server.stubFor(post(USERS_PATH).willReturn(status(HttpStatus.CONFLICT.value())));
 
-        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", "Str@ngPass!", UUID.randomUUID()))
-                .expectError(ExternalServiceException.class)
-                .verify();
+        assertThatThrownBy(() -> createUser()).isInstanceOf(ExternalServiceException.class);
     }
 
     @Test
     void forbiddenAdminTokenIsExternalServiceError() {
         server.stubFor(tokenRequest().willReturn(status(HttpStatus.FORBIDDEN.value())));
 
-        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", "Str@ngPass!", UUID.randomUUID()))
-                .expectError(ExternalServiceException.class)
-                .verify();
+        assertThatThrownBy(this::createUser).isInstanceOf(ExternalServiceException.class);
     }
 
     @Test
     void failedAdminTokenIsNotCached() {
         server.stubFor(tokenRequest().willReturn(serviceUnavailable()));
-        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", "Str@ngPass!", UUID.randomUUID()))
-                .expectError(ExternalServiceUnavailableException.class)
-                .verify();
+        assertThatThrownBy(this::createUser).isInstanceOf(ExternalServiceUnavailableException.class);
 
         server.resetAll();
         stubAdminToken();
         server.stubFor(post(USERS_PATH).willReturn(created("kc-user-id")));
 
-        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", "Str@ngPass!", UUID.randomUUID()))
-
-                .verifyComplete();
+        assertThatCode(this::createUser).doesNotThrowAnyException();
     }
 
     @Test
@@ -169,9 +153,9 @@ class KeycloakGatewayTest {
                 .withFormParam("password", equalTo("Str@ngPass!"))
                 .willReturn(okJson(TOKEN_JSON.formatted("user-token"))));
 
-        StepVerifier.create(gateway.login("user@example.com", "Str@ngPass!"))
-                .expectNext(new KeycloakTokenResponse("user-token", "refresh", 300, "Bearer"))
-                .verifyComplete();
+        AuthTokens tokens = gateway.login("user@example.com", "Str@ngPass!");
+
+        assertThat(tokens).isEqualTo(new AuthTokens("user-token", "refresh", 300, "Bearer"));
         assertThat(meterRegistry.get(ExternalCallMetrics.KEYCLOAK).tag("operation", "password_grant").timer().count())
                 .isEqualTo(1);
     }
@@ -182,9 +166,8 @@ class KeycloakGatewayTest {
                 .withHeader(HttpHeaders.CONTENT_TYPE, "application/json")
                 .withBody("{\"error\":\"invalid_grant\",\"error_description\":\"Invalid user credentials\"}")));
 
-        StepVerifier.create(gateway.login("user@example.com", "wrong"))
-                .expectError(InvalidCredentialsException.class)
-                .verify();
+        assertThatThrownBy(() -> gateway.login("user@example.com", "wrong-password"))
+                .isInstanceOf(InvalidCredentialsException.class);
     }
 
     @Test
@@ -194,36 +177,29 @@ class KeycloakGatewayTest {
                 .withFormParam("refresh_token", equalTo("old-refresh"))
                 .willReturn(okJson(TOKEN_JSON.formatted("new-token"))));
 
-        StepVerifier.create(gateway.refresh("old-refresh").map(KeycloakTokenResponse::accessToken))
-                .expectNext("new-token")
-                .verifyComplete();
+        assertThat(gateway.refresh("old-refresh").accessToken()).isEqualTo("new-token");
     }
 
     @Test
     void invalidRefreshTokenIsRejected() {
         server.stubFor(tokenRequest().willReturn(oauthError(HttpStatus.BAD_REQUEST, "invalid_grant")));
 
-        StepVerifier.create(gateway.refresh("expired"))
-                .expectError(InvalidRefreshTokenException.class)
-                .verify();
+        assertThatThrownBy(() -> gateway.refresh("expired")).isInstanceOf(InvalidRefreshTokenException.class);
     }
 
     @Test
     void loginWithInvalidClientIsExternalServiceError() {
         server.stubFor(tokenRequest().willReturn(oauthError(HttpStatus.UNAUTHORIZED, "invalid_client")));
 
-        StepVerifier.create(gateway.login("user@example.com", "Str@ngPass!"))
-                .expectError(ExternalServiceException.class)
-                .verify();
+        assertThatThrownBy(() -> gateway.login("user@example.com", "Str@ngPass!"))
+                .isInstanceOf(ExternalServiceException.class);
     }
 
     @Test
     void refreshWithInvalidClientIsExternalServiceError() {
         server.stubFor(tokenRequest().willReturn(oauthError(HttpStatus.UNAUTHORIZED, "invalid_client")));
 
-        StepVerifier.create(gateway.refresh("old-refresh"))
-                .expectError(ExternalServiceException.class)
-                .verify();
+        assertThatThrownBy(() -> gateway.refresh("old-refresh")).isInstanceOf(ExternalServiceException.class);
     }
 
     @ParameterizedTest
@@ -231,63 +207,56 @@ class KeycloakGatewayTest {
     void loginWithClientSideOauthErrorIsExternalServiceError(String error) {
         server.stubFor(tokenRequest().willReturn(oauthError(HttpStatus.BAD_REQUEST, error)));
 
-        StepVerifier.create(gateway.login("user@example.com", "Str@ngPass!"))
-                .expectError(ExternalServiceException.class)
-                .verify();
+        assertThatThrownBy(() -> gateway.login("user@example.com", "Str@ngPass!"))
+                .isInstanceOf(ExternalServiceException.class);
     }
 
     @Test
     void rejectionWithoutOauthErrorBodyIsExternalServiceError() {
         server.stubFor(tokenRequest().willReturn(status(HttpStatus.UNAUTHORIZED.value())));
 
-        StepVerifier.create(gateway.login("user@example.com", "Str@ngPass!"))
-                .expectError(ExternalServiceException.class)
-                .verify();
+        assertThatThrownBy(() -> gateway.login("user@example.com", "Str@ngPass!"))
+                .isInstanceOf(ExternalServiceException.class);
     }
 
     @Test
     void keycloakUnavailableIsTranslated() {
         server.stubFor(tokenRequest().willReturn(serviceUnavailable()));
 
-        StepVerifier.create(gateway.login("user@example.com", "Str@ngPass!"))
-                .expectError(ExternalServiceUnavailableException.class)
-                .verify();
+        assertThatThrownBy(() -> gateway.login("user@example.com", "Str@ngPass!"))
+                .isInstanceOf(ExternalServiceUnavailableException.class);
     }
 
     @Test
     void networkErrorIsTranslatedToUnavailable() {
         server.stop();
 
-        StepVerifier.create(gateway.login("user@example.com", "Str@ngPass!"))
-                .expectError(ExternalServiceUnavailableException.class)
-                .verify();
+        assertThatThrownBy(() -> gateway.login("user@example.com", "Str@ngPass!"))
+                .isInstanceOf(ExternalServiceUnavailableException.class);
     }
 
     @Test
     void unexpectedTokenEndpointErrorIsExternalServiceError() {
         server.stubFor(tokenRequest().willReturn(status(HttpStatus.TOO_MANY_REQUESTS.value())));
 
-        StepVerifier.create(gateway.login("user@example.com", "Str@ngPass!"))
-                .expectError(ExternalServiceException.class)
-                .verify();
+        assertThatThrownBy(() -> gateway.login("user@example.com", "Str@ngPass!"))
+                .isInstanceOf(ExternalServiceException.class);
     }
 
     @Test
     void emptyTokenResponseIsExternalServiceError() {
         server.stubFor(tokenRequest().willReturn(ok()));
 
-        StepVerifier.create(gateway.login("user@example.com", "Str@ngPass!"))
-                .expectError(ExternalServiceException.class)
-                .verify();
+        assertThatThrownBy(() -> gateway.login("user@example.com", "Str@ngPass!"))
+                .isInstanceOf(ExternalServiceException.class);
     }
 
     @Test
     void malformedJsonTokenResponseIsExternalServiceError() {
         server.stubFor(tokenRequest().willReturn(okJson("{\"access_token\":")));
 
-        StepVerifier.create(gateway.login("user@example.com", "Str@ngPass!"))
-                .expectError(ExternalServiceException.class)
-                .verify();
+        assertThatThrownBy(() -> gateway.login("user@example.com", "Str@ngPass!"))
+                .isInstanceOf(ExternalServiceException.class);
     }
 
     @Test
@@ -295,9 +264,8 @@ class KeycloakGatewayTest {
         server.stubFor(tokenRequest().willReturn(ok("<html>proxy error</html>")
                 .withHeader(HttpHeaders.CONTENT_TYPE, "text/html")));
 
-        StepVerifier.create(gateway.login("user@example.com", "Str@ngPass!"))
-                .expectError(ExternalServiceException.class)
-                .verify();
+        assertThatThrownBy(() -> gateway.login("user@example.com", "Str@ngPass!"))
+                .isInstanceOf(ExternalServiceException.class);
     }
 
     @ParameterizedTest
@@ -313,12 +281,9 @@ class KeycloakGatewayTest {
     void incompleteUserTokenResponseIsExternalServiceError(String body) {
         server.stubFor(tokenRequest().willReturn(okJson(body)));
 
-        StepVerifier.create(gateway.login("user@example.com", "Str@ngPass!"))
-                .expectError(ExternalServiceException.class)
-                .verify();
-        StepVerifier.create(gateway.refresh("old-refresh"))
-                .expectError(ExternalServiceException.class)
-                .verify();
+        assertThatThrownBy(() -> gateway.login("user@example.com", "Str@ngPass!"))
+                .isInstanceOf(ExternalServiceException.class);
+        assertThatThrownBy(() -> gateway.refresh("old-refresh")).isInstanceOf(ExternalServiceException.class);
     }
 
     @Test
@@ -330,9 +295,7 @@ class KeycloakGatewayTest {
                 .withHeader(HttpHeaders.AUTHORIZATION, equalTo("Bearer admin-token"))
                 .willReturn(created("kc-user-id")));
 
-        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", "Str@ngPass!", UUID.randomUUID()))
-
-                .verifyComplete();
+        assertThatCode(this::createUser).doesNotThrowAnyException();
     }
 
     @ParameterizedTest
@@ -343,10 +306,12 @@ class KeycloakGatewayTest {
     void incompleteAdminTokenResponseIsExternalServiceError(String body) {
         server.stubFor(tokenRequest().willReturn(okJson(body)));
 
-        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", "Str@ngPass!", UUID.randomUUID()))
-                .expectError(ExternalServiceException.class)
-                .verify();
+        assertThatThrownBy(this::createUser).isInstanceOf(ExternalServiceException.class);
         server.verify(0, postRequestedFor(urlEqualTo(USERS_PATH)));
+    }
+
+    private void createUser() {
+        gateway.createUser("user@example.com", "Ivan", "Ivanov", "Str@ngPass!", UUID.randomUUID());
     }
 
     private MappingBuilder tokenRequest() {

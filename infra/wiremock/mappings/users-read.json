@@ -1,0 +1,75 @@
+{
+  "mappings": [
+    {
+      "name": "users: пользователь не найден",
+      "priority": 1,
+      "request": {
+        "method": "GET",
+        "url": "/api/v1/users/00000000-0000-0000-0000-000000000000",
+        "headers": { "Authorization": { "matches": "^Bearer .+" } }
+      },
+      "response": {
+        "status": 404,
+        "headers": { "Content-Type": "application/problem+json" },
+        "jsonBody": {
+          "type": "https://payment-platform.example/problems/user-not-found",
+          "title": "Not Found",
+          "instance": "/api/v1/users/00000000-0000-0000-0000-000000000000",
+          "status": 404,
+          "code": "USER_NOT_FOUND",
+          "detail": "Пользователь не найден",
+          "traceId": "{{request.headers.traceparent}}",
+          "details": []
+        },
+        "transformers": ["response-template"]
+      }
+    },
+    {
+      "name": "users: по email",
+      "request": {
+        "method": "GET",
+        "urlPath": "/api/v1/users/by-email",
+        "headers": { "Authorization": { "matches": "^Bearer .+" } },
+        "queryParameters": {
+          "email": { "matches": ".+@.+" }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": { "Content-Type": "application/json" },
+        "jsonBody": {
+          "id": "3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e",
+          "email": "{{request.query.email}}",
+          "firstName": "Ivan",
+          "lastName": "Ivanov",
+          "filled": false,
+          "createdAt": "{{now}}",
+          "updatedAt": "{{now}}"
+        },
+        "transformers": ["response-template"]
+      }
+    },
+    {
+      "name": "users: по userUid",
+      "request": {
+        "method": "GET",
+        "urlPathPattern": "/api/v1/users/[0-9a-fA-F-]{36}",
+        "headers": { "Authorization": { "matches": "^Bearer .+" } }
+      },
+      "response": {
+        "status": 200,
+        "headers": { "Content-Type": "application/json" },
+        "jsonBody": {
+          "id": "{{request.path.[3]}}",
+          "email": "user@example.com",
+          "firstName": "Ivan",
+          "lastName": "Ivanov",
+          "filled": false,
+          "createdAt": "{{now}}",
+          "updatedAt": "{{now}}"
+        },
+        "transformers": ["response-template"]
+      }
+    }
+  ]
+}

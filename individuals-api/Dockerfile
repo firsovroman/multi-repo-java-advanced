@@ -12,8 +12,8 @@ COPY gradle/libs.versions.toml gradle/libs.versions.toml
 COPY individuals-api individuals-api
 
 ARG NEXUS_URL
-ARG NEXUS_USERNAME=admin
-ARG NEXUS_PASSWORD=admin
+ARG NEXUS_USERNAME
+ARG NEXUS_PASSWORD
 
 # Кеш Gradle (дистрибутив wrapper и зависимости) переживает пересборки образа
 RUN --mount=type=cache,target=/root/.gradle \

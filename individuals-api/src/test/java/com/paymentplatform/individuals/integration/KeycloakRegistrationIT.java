@@ -1,11 +1,12 @@
 package com.paymentplatform.individuals.integration;
 
 import com.paymentplatform.individuals.api.model.CurrentUserResponse;
-import com.paymentplatform.individuals.api.model.Problem;
 import com.paymentplatform.individuals.api.model.LoginRequest;
+import com.paymentplatform.individuals.api.model.Problem;
 import com.paymentplatform.individuals.api.model.RefreshTokenRequest;
 import com.paymentplatform.individuals.api.model.RegistrationRequest;
 import com.paymentplatform.individuals.api.model.TokenResponse;
+import com.paymentplatform.person.client.model.UserResponse;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -19,7 +20,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 
 import java.util.List;
 import java.util.UUID;
@@ -31,18 +32,16 @@ import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 
-/**
- * Сквозные сценарии с реальным Keycloak: IT-KC-001, IT-KC-002, IT-KC-003, а также refresh и /me.
- */
 @ExtendWith(OutputCaptureExtension.class)
 class KeycloakRegistrationIT extends AbstractIntegrationTest {
 
     private static final String PASSWORD = "Str@ngPass!";
+    private static final String REGISTRATION_PATH = "/api/v1/users/registration";
 
     private static Keycloak keycloakAdmin;
 
     @Autowired
-    private ReactiveJwtDecoder jwtDecoder;
+    private JwtDecoder jwtDecoder;
 
     @BeforeAll
     static void setUpAdminClient() {
@@ -56,7 +55,6 @@ class KeycloakRegistrationIT extends AbstractIntegrationTest {
 
     @Test
     void registrationCreatesUserInRealmWithUserUidAttribute() {
-        // IT-KC-001, IT-KC-002
         String email = uniqueEmail();
         UUID userUid = stubPersonRegistration(email);
 
@@ -64,8 +62,7 @@ class KeycloakRegistrationIT extends AbstractIntegrationTest {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
         assertThat(response.getBody()).isNotNull();
-        assertThat(response.getBody().getUserId()).isEqualTo(userUid);
-
+        assertThat(response.getBody().getUserUid()).isEqualTo(userUid);
         List<UserRepresentation> users = keycloakAdmin.realm(REALM).users().searchByEmail(email, true);
         assertThat(users).hasSize(1);
         UserRepresentation user = users.getFirst();
@@ -75,25 +72,23 @@ class KeycloakRegistrationIT extends AbstractIntegrationTest {
 
     @Test
     void loginReturnsRealJwtFromTokenEndpoint() {
-        // IT-KC-003
         String email = uniqueEmail();
         UUID userUid = stubPersonRegistration(email);
         register(email);
 
         ResponseEntity<TokenResponse> response = http.post().uri("/api/v1/auth/login")
                 .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(new LoginRequest(email, PASSWORD))
+                .body(new LoginRequest(email, PASSWORD))
                 .retrieve()
-                .toEntity(TokenResponse.class).block();
+                .toEntity(TokenResponse.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         TokenResponse tokens = response.getBody();
         assertThat(tokens).isNotNull();
-        assertThat(tokens.getUserId()).isEqualTo(userUid);
+        assertThat(tokens.getUserUid()).isEqualTo(userUid);
         assertThat(tokens.getTokenType()).isEqualToIgnoringCase("Bearer");
         assertThat(tokens.getExpiresIn()).isEqualTo(300);
-
-        Jwt jwt = jwtDecoder.decode(tokens.getAccessToken()).block();
+        Jwt jwt = jwtDecoder.decode(tokens.getAccessToken());
         assertThat(jwt.getIssuer().toString()).endsWith("/realms/" + REALM);
         assertThat(jwt.getClaimAsString("user_uid")).isEqualTo(userUid.toString());
         assertThat(jwt.getClaimAsString("email")).isEqualTo(email);
@@ -107,9 +102,9 @@ class KeycloakRegistrationIT extends AbstractIntegrationTest {
 
         ResponseEntity<Problem> response = http.post().uri("/api/v1/auth/login")
                 .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(new LoginRequest(email, "wrong-password"))
+                .body(new LoginRequest(email, "wrong-password"))
                 .retrieve()
-                .toEntity(Problem.class).block();
+                .toEntity(Problem.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         assertThat(response.getBody()).isNotNull();
@@ -126,14 +121,27 @@ class KeycloakRegistrationIT extends AbstractIntegrationTest {
 
         ResponseEntity<TokenResponse> response = http.post().uri("/api/v1/auth/refresh-token")
                 .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(new RefreshTokenRequest(registered.getRefreshToken()))
+                .body(new RefreshTokenRequest(registered.getRefreshToken()))
                 .retrieve()
-                .toEntity(TokenResponse.class).block();
+                .toEntity(TokenResponse.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getBody()).isNotNull();
-        assertThat(response.getBody().getUserId()).isEqualTo(userUid);
+        assertThat(response.getBody().getUserUid()).isEqualTo(userUid);
         assertThat(response.getBody().getAccessToken()).isNotBlank().isNotEqualTo(registered.getAccessToken());
+    }
+
+    @Test
+    void invalidRefreshTokenReturns401() {
+        ResponseEntity<Problem> response = http.post().uri("/api/v1/auth/refresh-token")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new RefreshTokenRequest("invalid-refresh-token"))
+                .retrieve()
+                .toEntity(Problem.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getCode()).isEqualTo("INVALID_REFRESH_TOKEN");
     }
 
     @Test
@@ -147,12 +155,12 @@ class KeycloakRegistrationIT extends AbstractIntegrationTest {
         ResponseEntity<CurrentUserResponse> response = http.get().uri("/api/v1/auth/me")
                 .headers(headers -> headers.setBearerAuth(tokens.getAccessToken()))
                 .retrieve()
-                .toEntity(CurrentUserResponse.class).block();
+                .toEntity(CurrentUserResponse.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         CurrentUserResponse me = response.getBody();
         assertThat(me).isNotNull();
-        assertThat(me.getUserId()).isEqualTo(userUid);
+        assertThat(me.getUserUid()).isEqualTo(userUid);
         assertThat(me.getEmail()).isEqualTo(email);
         assertThat(me.getFirstName()).isEqualTo("Petr");
         assertThat(me.getLastName()).isEqualTo("Petrov");
@@ -166,14 +174,14 @@ class KeycloakRegistrationIT extends AbstractIntegrationTest {
         UUID userUid = stubPersonRegistration(email);
         TokenResponse tokens = register(email).getBody();
         assertThat(tokens).isNotNull();
-        PERSON_SERVICE.stubFor(get(urlEqualTo("/api/v1/persons/" + userUid))
-                .willReturn(aResponse().withStatus(404).withHeader("Content-Type", "application/json")
-                        .withBody("{\"status\":404,\"error\":\"NOT_FOUND\"}")));
+        String path = "/api/v1/users/" + userUid;
+        PERSON_SERVICE.stubFor(get(urlEqualTo(path))
+                .willReturn(personProblemResponse(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", path)));
 
         ResponseEntity<Problem> response = http.get().uri("/api/v1/auth/me")
                 .headers(headers -> headers.setBearerAuth(tokens.getAccessToken()))
                 .retrieve()
-                .toEntity(Problem.class).block();
+                .toEntity(Problem.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
         assertThat(response.getBody()).isNotNull();
@@ -185,7 +193,7 @@ class KeycloakRegistrationIT extends AbstractIntegrationTest {
     void meWithoutTokenReturns401InErrorFormat() {
         ResponseEntity<Problem> response = http.get().uri("/api/v1/auth/me")
                 .retrieve()
-                .toEntity(Problem.class).block();
+                .toEntity(Problem.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         assertThat(response.getBody()).isNotNull();
@@ -196,16 +204,15 @@ class KeycloakRegistrationIT extends AbstractIntegrationTest {
     @Test
     void registrationWithTakenEmailReturns409AndKeycloakUntouched() {
         String email = uniqueEmail();
-        PERSON_SERVICE.stubFor(post(urlEqualTo("/api/v1/persons/registration"))
+        PERSON_SERVICE.stubFor(post(urlEqualTo(REGISTRATION_PATH))
                 .withRequestBody(containing(email))
-                .willReturn(aResponse().withStatus(409).withHeader("Content-Type", "application/problem+json")
-                        .withBody("{\"status\":409,\"code\":\"EMAIL_ALREADY_EXISTS\"}")));
+                .willReturn(personProblemResponse(HttpStatus.CONFLICT, "EMAIL_ALREADY_EXISTS", REGISTRATION_PATH)));
 
         ResponseEntity<Problem> response = http.post().uri("/api/v1/auth/registration")
                 .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(registrationRequest(email))
+                .body(registrationRequest(email))
                 .retrieve()
-                .toEntity(Problem.class).block();
+                .toEntity(Problem.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(response.getBody()).isNotNull();
@@ -213,20 +220,63 @@ class KeycloakRegistrationIT extends AbstractIntegrationTest {
         assertThat(keycloakAdmin.realm(REALM).users().searchByEmail(email, true)).isEmpty();
     }
 
+    @Test
+    void registrationWithPersonService500Returns503AndKeycloakUntouched() {
+        String email = uniqueEmail();
+        PERSON_SERVICE.stubFor(post(urlEqualTo(REGISTRATION_PATH))
+                .withRequestBody(containing(email))
+                .willReturn(personProblemResponse(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", REGISTRATION_PATH)));
+
+        ResponseEntity<Problem> response = http.post().uri("/api/v1/auth/registration")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(registrationRequest(email))
+                .retrieve()
+                .toEntity(Problem.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getCode()).isEqualTo("PERSON_SERVICE_UNAVAILABLE");
+        assertThat(keycloakAdmin.realm(REALM).users().searchByEmail(email, true)).isEmpty();
+    }
+
+    @Test
+    void registrationWithDelayedPersonServiceReturns503AndKeycloakUntouched() {
+        String email = uniqueEmail();
+        UUID userUid = UUID.randomUUID();
+        UserResponse user = userResponse(userUid, email, "Ivan", "Ivanov");
+        PERSON_SERVICE.stubFor(post(urlEqualTo(REGISTRATION_PATH))
+                .withRequestBody(containing(email))
+                .willReturn(aResponse()
+                        .withStatus(201)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(JSON.writeValueAsString(user))
+                        .withFixedDelay(6000)));
+
+        ResponseEntity<Problem> response = http.post().uri("/api/v1/auth/registration")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(registrationRequest(email))
+                .retrieve()
+                .toEntity(Problem.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getCode()).isEqualTo("PERSON_SERVICE_UNAVAILABLE");
+        assertThat(keycloakAdmin.realm(REALM).users().searchByEmail(email, true)).isEmpty();
+    }
+
     private static void stubPerson(UUID userUid, String email, String firstName, String lastName) {
-        PERSON_SERVICE.stubFor(get(urlEqualTo("/api/v1/persons/" + userUid))
+        UserResponse user = userResponse(userUid, email, firstName, lastName);
+        PERSON_SERVICE.stubFor(get(urlEqualTo("/api/v1/users/" + userUid))
                 .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
-                        .withBody("{\"userId\":\"" + userUid + "\",\"email\":\"" + email + "\","
-                                + "\"firstName\":\"" + firstName + "\",\"lastName\":\"" + lastName + "\","
-                                + "\"filled\":false}")));
+                        .withBody(JSON.writeValueAsString(user))));
     }
 
     private ResponseEntity<TokenResponse> register(String email) {
         return http.post().uri("/api/v1/auth/registration")
                 .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(registrationRequest(email))
+                .body(registrationRequest(email))
                 .retrieve()
-                .toEntity(TokenResponse.class).block();
+                .toEntity(TokenResponse.class);
     }
 
     private static RegistrationRequest registrationRequest(String email) {

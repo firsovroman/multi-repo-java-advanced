@@ -1,20 +1,13 @@
 package com.paymentplatform.individuals.logging;
 
 import com.paymentplatform.individuals.error.ErrorCode;
+import jakarta.servlet.http.HttpServletRequest;
 import org.jspecify.annotations.Nullable;
-import org.springframework.web.server.ServerWebExchange;
-import reactor.core.publisher.Mono;
-import reactor.util.context.Context;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.UUID;
 
-/**
- * Поля журнала уровня запроса: {@code userUid} и {@code errorCode}.
- * <p>
- * В реактивном конвейере запрос не привязан к потоку, поэтому MDC для них не подходит: объект создаётся
- * в {@link RequestLoggingFilter} и доступен через атрибут exchange (обработчики ошибок) и Reactor Context
- * (сервисный слой). Поля попадают в итоговую запись журнала запроса.
- */
 public final class LogContext {
 
     public static final String USER_UID = "userUid";
@@ -28,43 +21,30 @@ public final class LogContext {
     private LogContext() {
     }
 
-    /**
-     * Создаёт контекст журнала для запроса и сохраняет его в атрибутах exchange.
-     */
-    public static LogContext attach(ServerWebExchange exchange) {
+    public static LogContext attach(HttpServletRequest request) {
         LogContext logContext = new LogContext();
-        exchange.getAttributes().put(KEY, logContext);
+        request.setAttribute(KEY, logContext);
         return logContext;
     }
 
-    /**
-     * Делает контекст доступным для {@link #putUserUid(UUID)} в Reactor Context.
-     */
-    public Context writeTo(Context context) {
-        return context.put(KEY, this);
-    }
-
-    /**
-     * Записывает {@code userUid} в контекст журнала текущего запроса (если он есть).
-     */
-    public static Mono<Void> putUserUid(@Nullable UUID userUid) {
-        return Mono.deferContextual(context -> {
-            if (userUid != null) {
-                context.<LogContext>getOrEmpty(KEY).ifPresent(logContext -> logContext.userUid = userUid);
+    public static void putUserUid(@Nullable UUID userUid) {
+        if (userUid != null && RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
+            LogContext logContext = (LogContext) attributes.getRequest().getAttribute(KEY);
+            if (logContext != null) {
+                logContext.userUid = userUid;
             }
-            return Mono.empty();
-        });
+        }
     }
 
-    public static void putErrorCode(ServerWebExchange exchange, String errorCode) {
-        LogContext logContext = exchange.getAttribute(KEY);
+    public static void putErrorCode(HttpServletRequest request, String errorCode) {
+        LogContext logContext = (LogContext) request.getAttribute(KEY);
         if (logContext != null) {
             logContext.errorCode = errorCode;
         }
     }
 
-    public static void putErrorCode(ServerWebExchange exchange, ErrorCode errorCode) {
-        putErrorCode(exchange, errorCode.name());
+    public static void putErrorCode(HttpServletRequest request, ErrorCode errorCode) {
+        putErrorCode(request, errorCode.name());
     }
 
     public @Nullable UUID userUid() {

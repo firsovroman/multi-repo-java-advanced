@@ -4,26 +4,23 @@ import com.paymentplatform.individuals.api.model.Problem;
 import com.paymentplatform.individuals.error.ErrorCode;
 import com.paymentplatform.individuals.error.ErrorResponseFactory;
 import com.paymentplatform.individuals.logging.LogContext;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
-import org.springframework.security.web.server.ServerAuthenticationEntryPoint;
-import org.springframework.security.web.server.authorization.ServerAccessDeniedHandler;
+import org.springframework.security.web.AuthenticationEntryPoint;
+import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.stereotype.Component;
-import org.springframework.web.server.ServerWebExchange;
-import reactor.core.publisher.Mono;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.io.IOException;
 import java.util.List;
 
-/**
- * Ответы 401/403 из Spring Security в формате RFC 9457 {@link Problem}.
- */
 @Component
-public class JsonSecurityErrorHandler implements ServerAuthenticationEntryPoint, ServerAccessDeniedHandler {
+public class JsonSecurityErrorHandler implements AuthenticationEntryPoint, AccessDeniedHandler {
 
     private final ErrorResponseFactory errorResponseFactory;
     private final JsonMapper jsonMapper;
@@ -34,25 +31,26 @@ public class JsonSecurityErrorHandler implements ServerAuthenticationEntryPoint,
     }
 
     @Override
-    public Mono<Void> commence(ServerWebExchange exchange, AuthenticationException ex) {
-        return write(exchange, HttpStatus.UNAUTHORIZED, ErrorCode.UNAUTHORIZED, "Требуется аутентификация");
+    public void commence(HttpServletRequest request, HttpServletResponse response, AuthenticationException ex)
+            throws IOException {
+        write(request, response, HttpStatus.UNAUTHORIZED, ErrorCode.UNAUTHORIZED, "Требуется аутентификация");
     }
 
     @Override
-    public Mono<Void> handle(ServerWebExchange exchange, AccessDeniedException ex) {
-        return write(exchange, HttpStatus.FORBIDDEN, ErrorCode.FORBIDDEN, "Доступ запрещён");
+    public void handle(HttpServletRequest request, HttpServletResponse response, AccessDeniedException ex)
+            throws IOException {
+        write(request, response, HttpStatus.FORBIDDEN, ErrorCode.FORBIDDEN, "Доступ запрещён");
     }
 
-    private Mono<Void> write(ServerWebExchange exchange, HttpStatus status, ErrorCode code, String message) {
-        LogContext.putErrorCode(exchange, code);
-        Problem body = errorResponseFactory.create(exchange, status, code.name(), message, List.of());
-        ServerHttpResponse response = exchange.getResponse();
-        response.setStatusCode(status);
-        response.getHeaders().setContentType(MediaType.APPLICATION_PROBLEM_JSON);
+    private void write(HttpServletRequest request, HttpServletResponse response, HttpStatus status,
+                       ErrorCode code, String message) throws IOException {
+        LogContext.putErrorCode(request, code);
+        Problem body = errorResponseFactory.create(request, status, code.name(), message, List.of());
+        response.setStatus(status.value());
+        response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
         if (status == HttpStatus.UNAUTHORIZED) {
-            response.getHeaders().set(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+            response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
         }
-        return response.writeWith(Mono.fromSupplier(
-                () -> response.bufferFactory().wrap(jsonMapper.writeValueAsBytes(body))));
+        jsonMapper.writeValue(response.getOutputStream(), body);
     }
 }

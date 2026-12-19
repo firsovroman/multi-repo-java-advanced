@@ -3,9 +3,11 @@
 
 COMPOSE := docker compose
 
+-include .env
+
 NEXUS_URL      ?= http://localhost:8091/repository/maven-releases/
-NEXUS_USERNAME ?= admin
-NEXUS_PASSWORD ?= admin
+NEXUS_USERNAME ?=
+NEXUS_PASSWORD ?=
 export NEXUS_URL NEXUS_USERNAME NEXUS_PASSWORD
 
 # Группы сервисов. Зависимости (depends_on) compose поднимает сам.
@@ -31,7 +33,7 @@ nexus: ## Запустить Nexus, дождаться готовности и �
 	$(COMPOSE) up -d --wait nexus
 	@bash scripts/nexus-onboarding.sh
 
-publish-client: nexus ## Опубликовать версию из libs.versions.toml в Nexus (admin/admin)
+publish-client: nexus ## Опубликовать версию из libs.versions.toml в Nexus
 	cd person-client && sh ./gradlew --no-daemon --console=plain \
 		-PnexusUrl="$(NEXUS_URL)" -PnexusUsername="$(NEXUS_USERNAME)" -PnexusPassword="$(NEXUS_PASSWORD)" publish
 

@@ -1,6 +1,6 @@
 # Локальный стенд платформы и individuals-api. Управление — через Makefile (make help), проверка — make health.
 # Перед сборкой individuals-api текущая версия person-client должна быть опубликована: make publish-client.
-# Значения ${VAR:-default} можно переопределить переменными окружения или файлом .env рядом с этим файлом.
+# Обязательные переменные задаются в .env (шаблон — .env.example), необязательные имеют локальные значения по умолчанию.
 name: multi-repo-java-advanced
 
 services:
@@ -14,7 +14,7 @@ services:
       - nexus-data:/nexus-data
     environment:
       INSTALL4J_ADD_VM_PARAMS: "-Xms1g -Xmx2g -XX:MaxDirectMemorySize=2g"
-      NEXUS_SECURITY_INITIAL_PASSWORD: admin
+      NEXUS_SECURITY_INITIAL_PASSWORD: ${NEXUS_PASSWORD:?set NEXUS_PASSWORD in .env}
       NEXUS_SECURITY_RANDOMPASSWORD: "false"
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:8081/service/rest/v1/status >/dev/null"]
@@ -29,9 +29,7 @@ services:
     environment:
       POSTGRES_DB: keycloak
       POSTGRES_USER: ${KEYCLOAK_DB_USER:-keycloak}
-      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-keycloak}
-    ports:
-      - "5433:5432"
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set KEYCLOAK_DB_PASSWORD in .env}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d keycloak"]
       interval: 10s
@@ -46,11 +44,11 @@ services:
         condition: service_healthy
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-admin}
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in .env}
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://keycloak-postgres:5432/keycloak
       KC_DB_USERNAME: ${KEYCLOAK_DB_USER:-keycloak}
-      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-keycloak}
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set KEYCLOAK_DB_PASSWORD in .env}
       KC_HEALTH_ENABLED: "true"
       # Метрики на management-порту 9000 (/metrics): HTTP, JVM, пул соединений и события пользователей
       KC_METRICS_ENABLED: "true"
@@ -79,15 +77,18 @@ services:
       - ./infra/wiremock:/home/wiremock:ro
     ports:
       - "8082:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/__admin/health | grep -q healthy"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   person-postgres:
     image: postgres:18
     environment:
       POSTGRES_DB: person
       POSTGRES_USER: ${PERSON_DB_USER:-person}
-      POSTGRES_PASSWORD: ${PERSON_DB_PASSWORD:-person}
-    ports:
-      - "5434:5432"
+      POSTGRES_PASSWORD: ${PERSON_DB_PASSWORD:?set PERSON_DB_PASSWORD in .env}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d person"]
       interval: 10s
@@ -98,7 +99,7 @@ services:
   person-migrations:
     image: flyway/flyway:12.4.0
     command: ["-url=jdbc:postgresql://person-postgres:5432/person", "-user=${PERSON_DB_USER:-person}",
-              "-password=${PERSON_DB_PASSWORD:-person}", "-schemas=person", "-locations=filesystem:/flyway/sql", "migrate"]
+              "-password=${PERSON_DB_PASSWORD:?set PERSON_DB_PASSWORD in .env}", "-schemas=person", "-locations=filesystem:/flyway/sql", "migrate"]
     depends_on:
       person-postgres:
         condition: service_healthy
@@ -113,8 +114,8 @@ services:
       dockerfile: individuals-api/Dockerfile
       args:
         NEXUS_URL: ${NEXUS_BUILD_URL:-http://host.docker.internal:8091/repository/maven-releases/}
-        NEXUS_USERNAME: ${NEXUS_USERNAME:-admin}
-        NEXUS_PASSWORD: ${NEXUS_PASSWORD:-admin}
+        NEXUS_USERNAME: ${NEXUS_USERNAME:?set NEXUS_USERNAME in .env}
+        NEXUS_PASSWORD: ${NEXUS_PASSWORD:?set NEXUS_PASSWORD in .env}
       extra_hosts:
         - "host.docker.internal:host-gateway"
     image: payment-platform/individuals-api:1.0.0
@@ -122,7 +123,7 @@ services:
       keycloak:
         condition: service_healthy
       person-service-stub:
-        condition: service_started
+        condition: service_healthy
       alloy:
         condition: service_started
     environment:
@@ -132,7 +133,7 @@ services:
       KEYCLOAK_ISSUER_URI: http://localhost:8080/realms/payment-platform
       KEYCLOAK_REALM: payment-platform
       KEYCLOAK_CLIENT_ID: individuals-api
-      KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET:-individuals-api-secret}
+      KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET:?set KEYCLOAK_CLIENT_SECRET in .env}
       OTLP_TRACES_ENDPOINT: http://alloy:4318/v1/traces
       # Учебный стенд: трассируется каждый запрос (в эксплуатации — выборка, по умолчанию 0.1)
       TRACING_SAMPLING_PROBABILITY: ${TRACING_SAMPLING_PROBABILITY:-1.0}
@@ -162,15 +163,11 @@ services:
       TEMPO_OTLP_GRPC_ENDPOINT: tempo:4317
       INDIVIDUALS_API_METRICS_ADDRESS: individuals-api:8081
       KEYCLOAK_METRICS_ADDRESS: keycloak:9000
-      KEYCLOAK_POSTGRES_DSN: postgresql://${KEYCLOAK_DB_USER:-keycloak}:${KEYCLOAK_DB_PASSWORD:-keycloak}@keycloak-postgres:5432/keycloak?sslmode=disable
-      PERSON_POSTGRES_DSN: postgresql://${PERSON_DB_USER:-person}:${PERSON_DB_PASSWORD:-person}@person-postgres:5432/person?sslmode=disable
+      KEYCLOAK_POSTGRES_DSN: postgresql://${KEYCLOAK_DB_USER:-keycloak}:${KEYCLOAK_DB_PASSWORD:?set KEYCLOAK_DB_PASSWORD in .env}@keycloak-postgres:5432/keycloak?sslmode=disable
+      PERSON_POSTGRES_DSN: postgresql://${PERSON_DB_USER:-person}:${PERSON_DB_PASSWORD:?set PERSON_DB_PASSWORD in .env}@person-postgres:5432/person?sslmode=disable
     volumes:
       - ./infra/alloy/config.alloy:/etc/alloy/config.alloy:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
-    ports:
-      - "12345:12345"   # UI Alloy: граф компонентов и их состояние
-      - "4317:4317"     # OTLP gRPC
-      - "4318:4318"     # OTLP HTTP (в том числе для individuals-api, запущенного из IDE)
 
   prometheus:
     image: prom/prometheus:v3.7.0
@@ -186,16 +183,12 @@ services:
     command: ["-config.file=/etc/loki/loki.yml"]
     volumes:
       - ./infra/loki/loki.yml:/etc/loki/loki.yml:ro
-    ports:
-      - "3100:3100"
 
   tempo:
     image: grafana/tempo:2.9.0
     command: ["-config.file=/etc/tempo/tempo.yml"]
     volumes:
       - ./infra/tempo/tempo.yml:/etc/tempo/tempo.yml:ro
-    ports:
-      - "3200:3200"
 
   grafana:
     image: grafana/grafana:12.2.0
@@ -205,7 +198,7 @@ services:
       - tempo
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
     volumes:
       - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro

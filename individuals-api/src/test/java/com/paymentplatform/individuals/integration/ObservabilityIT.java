@@ -1,9 +1,9 @@
 package com.paymentplatform.individuals.integration;
 
+import com.github.tomakehurst.wiremock.verification.LoggedRequest;
 import com.paymentplatform.individuals.api.model.Problem;
 import com.paymentplatform.individuals.api.model.RegistrationRequest;
 import com.paymentplatform.individuals.security.KeycloakJwtClaims;
-import com.github.tomakehurst.wiremock.verification.LoggedRequest;
 import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
 import io.opentelemetry.sdk.trace.data.SpanData;
 import org.junit.jupiter.api.Test;
@@ -15,14 +15,12 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
 import java.util.List;
 
-import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.containing;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
@@ -30,45 +28,39 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
-/**
- * Наблюдаемость: IT-OBS-001 (Prometheus), IT-OBS-002 (трассы и передача trace context), IT-OBS-003 (корреляция журналов).
- */
 @ExtendWith(OutputCaptureExtension.class)
 class ObservabilityIT extends AbstractIntegrationTest {
-
-    private static final JsonMapper JSON = JsonMapper.builder().build();
 
     @Autowired
     private InMemorySpanExporter spanExporter;
 
     @Autowired
-    private ReactiveJwtDecoder jwtDecoder;
+    private JwtDecoder jwtDecoder;
 
     @Test
-    void prometheusEndpointExposesApplicationMetrics() {
-        // IT-OBS-001
+    void prometheusEndpointExposesApplicationMetricsAndCountsSuccessfulRegistration() {
+        double before = registrationSuccessCount();
         String email = uniqueEmail();
         stubPersonRegistration(email);
         register(email);
 
-        ResponseEntity<String> response = http.get().uri("/actuator/prometheus").retrieve().toEntity(String.class).block();
+        ResponseEntity<String> response = http.get().uri("/actuator/prometheus").retrieve().toEntity(String.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getBody())
-                .contains("auth_registration_total")
                 .contains("auth_registration_inconsistent_total")
                 .contains("auth_login_total")
                 .contains("auth_refresh_total")
-                .contains("result=\"success\"")
                 .contains("result=\"rejected\"")
                 .contains("result=\"failed\"")
                 .contains("external_keycloak_requests_seconds_count")
                 .contains("external_person_service_requests_seconds_count");
+        assertThat(metricValue(response.getBody(), "auth_registration_total", "success")).isEqualTo(before + 1);
     }
 
     @Test
     void healthEndpointIsUp() {
-        ResponseEntity<String> response = http.get().uri("/actuator/health").retrieve().toEntity(String.class).block();
+        ResponseEntity<String> response = http.get().uri("/actuator/health").retrieve().toEntity(String.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getBody()).contains("\"status\":\"UP\"");
@@ -76,7 +68,6 @@ class ObservabilityIT extends AbstractIntegrationTest {
 
     @Test
     void requestCreatesTraceAndPropagatesContextToPersonService() {
-        // IT-OBS-002
         String traceId = registerWithConflict(uniqueEmail());
 
         await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
@@ -88,14 +79,14 @@ class ObservabilityIT extends AbstractIntegrationTest {
             assertThat(spans).hasSizeGreaterThan(1);
         });
 
-        List<LoggedRequest> personRequests = PERSON_SERVICE.findAll(postRequestedFor(urlEqualTo("/api/v1/persons/registration")));
+        List<LoggedRequest> personRequests = PERSON_SERVICE.findAll(postRequestedFor(urlEqualTo("/api/v1/users/registration")));
         LoggedRequest personRequest = personRequests.stream()
                 .filter(request -> request.containsHeader("traceparent") && request.getHeader("traceparent").contains(traceId))
                 .findFirst()
                 .orElseThrow();
         String authorization = personRequest.getHeader("Authorization");
         assertThat(authorization).startsWith("Bearer ");
-        Jwt serviceToken = jwtDecoder.decode(authorization.substring("Bearer ".length())).block();
+        Jwt serviceToken = jwtDecoder.decode(authorization.substring("Bearer ".length()));
         assertThat(serviceToken).isNotNull();
         assertThat(serviceToken.getClaimAsString("azp")).isEqualTo("individuals-api");
         assertThat(KeycloakJwtClaims.realmRoles(serviceToken)).contains("SERVICE");
@@ -103,7 +94,6 @@ class ObservabilityIT extends AbstractIntegrationTest {
 
     @Test
     void logsContainTraceAndSpanIds(CapturedOutput output) {
-        // IT-OBS-003
         String traceId = registerWithConflict(uniqueEmail());
 
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(output.getOut()).contains(traceId));
@@ -122,20 +112,31 @@ class ObservabilityIT extends AbstractIntegrationTest {
         assertThat(requestLog.path("errorCode").asString()).isEqualTo("EMAIL_ALREADY_EXISTS");
     }
 
-    /**
-     * Регистрация, на которую person-service отвечает 409: ответ содержит traceId запроса.
-     */
+    private double registrationSuccessCount() {
+        ResponseEntity<String> response = http.get().uri("/actuator/prometheus").retrieve().toEntity(String.class);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        return metricValue(response.getBody(), "auth_registration_total", "success");
+    }
+
+    private static double metricValue(String prometheus, String metric, String result) {
+        return prometheus.lines()
+                .filter(line -> line.startsWith(metric + "{") && line.contains("result=\"" + result + "\""))
+                .mapToDouble(line -> Double.parseDouble(line.substring(line.lastIndexOf(' ') + 1)))
+                .findFirst()
+                .orElseThrow();
+    }
+
     private String registerWithConflict(String email) {
-        PERSON_SERVICE.stubFor(post(urlEqualTo("/api/v1/persons/registration"))
+        String path = "/api/v1/users/registration";
+        PERSON_SERVICE.stubFor(post(urlEqualTo(path))
                 .withRequestBody(containing(email))
-                .willReturn(aResponse().withStatus(409).withHeader("Content-Type", "application/problem+json")
-                        .withBody("{\"status\":409,\"code\":\"EMAIL_ALREADY_EXISTS\"}")));
+                .willReturn(personProblemResponse(HttpStatus.CONFLICT, "EMAIL_ALREADY_EXISTS", path)));
 
         ResponseEntity<Problem> response = http.post().uri("/api/v1/auth/registration")
                 .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(new RegistrationRequest(email, "Str@ngPass!", "Str@ngPass!", "Ivan", "Ivanov"))
+                .body(new RegistrationRequest(email, "Str@ngPass!", "Str@ngPass!", "Ivan", "Ivanov"))
                 .retrieve()
-                .toEntity(Problem.class).block();
+                .toEntity(Problem.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(response.getBody()).isNotNull();
@@ -147,9 +148,9 @@ class ObservabilityIT extends AbstractIntegrationTest {
     private void register(String email) {
         ResponseEntity<String> response = http.post().uri("/api/v1/auth/registration")
                 .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(new RegistrationRequest(email, "Str@ngPass!", "Str@ngPass!", "Ivan", "Ivanov"))
+                .body(new RegistrationRequest(email, "Str@ngPass!", "Str@ngPass!", "Ivan", "Ivanov"))
                 .retrieve()
-                .toEntity(String.class).block();
+                .toEntity(String.class);
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
     }
 }

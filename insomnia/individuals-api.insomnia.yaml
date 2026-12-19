@@ -35,12 +35,12 @@ collection:
       afterResponse: |-
         insomnia.test('201 Created', () => insomnia.expect(insomnia.response.code).to.eql(201));
         const body = insomnia.response.json();
-        insomnia.test('userId и токены', () => {
-          insomnia.expect(body.userId).to.be.a('string');
+        insomnia.test('userUid и токены', () => {
+          insomnia.expect(body.userUid).to.be.a('string');
           insomnia.expect(body.accessToken).to.be.a('string');
           insomnia.expect(body.tokenType).to.eql('Bearer');
         });
-        insomnia.baseEnvironment.set('userUid', body.userId);
+        insomnia.baseEnvironment.set('userUid', body.userUid);
         insomnia.baseEnvironment.set('accessToken', body.accessToken);
         insomnia.baseEnvironment.set('refreshToken', body.refreshToken);
   - name: 2. Login
@@ -65,7 +65,7 @@ collection:
       afterResponse: |-
         insomnia.test('200 OK', () => insomnia.expect(insomnia.response.code).to.eql(200));
         const body = insomnia.response.json();
-        insomnia.test('тот же userId', () => insomnia.expect(body.userId).to.eql(insomnia.baseEnvironment.get('userUid')));
+        insomnia.test('тот же userUid', () => insomnia.expect(body.userUid).to.eql(insomnia.baseEnvironment.get('userUid')));
         insomnia.baseEnvironment.set('accessToken', body.accessToken);
         insomnia.baseEnvironment.set('refreshToken', body.refreshToken);
   - name: 3. Refresh token
@@ -106,7 +106,7 @@ collection:
       afterResponse: |-
         insomnia.test('200 OK', () => insomnia.expect(insomnia.response.code).to.eql(200));
         const body = insomnia.response.json();
-        insomnia.test('userId из токена', () => insomnia.expect(body.userId).to.eql(insomnia.baseEnvironment.get('userUid')));
+        insomnia.test('userUid из токена', () => insomnia.expect(body.userUid).to.eql(insomnia.baseEnvironment.get('userUid')));
         insomnia.test('роль USER', () => insomnia.expect(body.roles).to.include('USER'));
   - name: Errors
     meta:
