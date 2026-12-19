@@ -4,19 +4,22 @@ meta:
   id: wrk_person_service
   created: 1761436800000
   modified: 1761436800000
-  description: "Ручная проверка контракта person-service (person-service/openapi/person-service.yaml). На локальном стенде на порту 8082 отвечает заглушка WireMock (infra/wiremock). Регистрация сохраняет userUid в переменные окружения."
+  description: "Ручная проверка пяти операций person-service/openapi/person-service.yaml. На порту 8082 отвечает WireMock из infra/wiremock."
 collection:
-  - name: 1. Registration
+  - name: 1. Create user
     meta:
-      id: req_person_registration
+      id: req_user_create
       created: 1761436800000
       modified: 1761436800000
       sortKey: -1000
     method: POST
-    url: "{{ _.baseUrl }}/api/v1/persons/registration"
+    url: "{{ _.baseUrl }}/api/v1/users/registration"
     headers:
       - name: Content-Type
         value: application/json
+    authentication:
+      type: bearer
+      token: "{{ _.serviceToken }}"
     body:
       mimeType: application/json
       text: |-
@@ -33,112 +36,177 @@ collection:
       afterResponse: |-
         insomnia.test('201 Created', () => insomnia.expect(insomnia.response.code).to.eql(201));
         const body = insomnia.response.json();
-        insomnia.test('userId', () => insomnia.expect(body.userId).to.be.a('string'));
-        insomnia.baseEnvironment.set('userUid', body.userId);
-  - name: 2. Get by userUid
-    meta:
-      id: req_person_get_by_uid
-      created: 1761436800000
-      modified: 1761436800000
-      sortKey: -900
-    method: GET
-    url: "{{ _.baseUrl }}/api/v1/persons/{{ _.userUid }}"
-    scripts:
-      afterResponse: |-
-        insomnia.test('200 OK', () => insomnia.expect(insomnia.response.code).to.eql(200));
-        const body = insomnia.response.json();
-        insomnia.test('тот же userId', () => insomnia.expect(body.userId).to.eql(insomnia.baseEnvironment.get('userUid')));
-        insomnia.test('обязательные поля', () => {
+        insomnia.test('полный UserResponse', () => {
+          insomnia.expect(body.id).to.be.a('string');
           insomnia.expect(body.email).to.be.a('string');
           insomnia.expect(body.firstName).to.be.a('string');
           insomnia.expect(body.lastName).to.be.a('string');
           insomnia.expect(body.filled).to.be.a('boolean');
+          insomnia.expect(body.createdAt).to.be.a('string');
+          insomnia.expect(body.updatedAt).to.be.a('string');
         });
-  - name: 3. Get by email
+        insomnia.baseEnvironment.set('userUid', body.id);
+  - name: 2. Get by userUid
     meta:
-      id: req_person_get_by_email
+      id: req_user_get_by_uid
       created: 1761436800000
       modified: 1761436800000
-      sortKey: -800
+      sortKey: -900
     method: GET
-    url: "{{ _.baseUrl }}/api/v1/persons/by-email"
-    parameters:
-      - name: email
-        value: "{{ _.email }}"
+    url: "{{ _.baseUrl }}/api/v1/users/{{ _.userUid }}"
+    authentication:
+      type: bearer
+      token: "{{ _.serviceToken }}"
     scripts:
       afterResponse: |-
         insomnia.test('200 OK', () => insomnia.expect(insomnia.response.code).to.eql(200));
         const body = insomnia.response.json();
-        insomnia.test('тот же email', () => insomnia.expect(body.email).to.eql(insomnia.baseEnvironment.get('email')));
-        insomnia.test('userId', () => insomnia.expect(body.userId).to.be.a('string'));
+        insomnia.test('тот же id', () => insomnia.expect(body.id).to.eql(insomnia.baseEnvironment.get('userUid')));
+  - name: 3. Get by email
+    meta:
+      id: req_user_get_by_email
+      created: 1761436800000
+      modified: 1761436800000
+      sortKey: -800
+    method: GET
+    url: "{{ _.baseUrl }}/api/v1/users/by-email"
+    parameters:
+      - name: email
+        value: "{{ _.email }}"
+    authentication:
+      type: bearer
+      token: "{{ _.serviceToken }}"
+    scripts:
+      afterResponse: |-
+        insomnia.test('200 OK', () => insomnia.expect(insomnia.response.code).to.eql(200));
+        insomnia.test('тот же email', () => insomnia.expect(insomnia.response.json().email).to.eql(insomnia.baseEnvironment.get('email')));
+  - name: 4. Update user
+    meta:
+      id: req_user_update
+      created: 1761436800000
+      modified: 1761436800000
+      sortKey: -700
+    method: PATCH
+    url: "{{ _.baseUrl }}/api/v1/users/{{ _.userUid }}"
+    headers:
+      - name: Content-Type
+        value: application/json
+    authentication:
+      type: bearer
+      token: "{{ _.serviceToken }}"
+    body:
+      mimeType: application/json
+      text: |-
+        {
+          "firstName": "Petr",
+          "lastName": "Petrov",
+          "address": {
+            "countryId": 1,
+            "addressLine": "Tverskaya Street, 1",
+            "zipCode": "125009",
+            "city": "Moscow",
+            "state": "Moscow"
+          },
+          "individual": {
+            "passportNumber": "4510123456",
+            "phoneNumber": "+79991234567"
+          }
+        }
+    scripts:
+      afterResponse: |-
+        insomnia.test('200 OK', () => insomnia.expect(insomnia.response.code).to.eql(200));
+        const body = insomnia.response.json();
+        insomnia.test('адрес и индивидуальные данные', () => {
+          insomnia.expect(body.address.id).to.be.a('string');
+          insomnia.expect(body.address.city).to.eql('Moscow');
+          insomnia.expect(body.individual.id).to.be.a('string');
+          insomnia.expect(body.individual.status).to.eql('NEW');
+        });
+  - name: 5. Delete user
+    meta:
+      id: req_user_delete
+      created: 1761436800000
+      modified: 1761436800000
+      sortKey: -600
+    method: DELETE
+    url: "{{ _.baseUrl }}/api/v1/users/{{ _.userUid }}"
+    authentication:
+      type: bearer
+      token: "{{ _.serviceToken }}"
+    scripts:
+      afterResponse: |-
+        insomnia.test('204 No Content', () => insomnia.expect(insomnia.response.code).to.eql(204));
   - name: Errors
     meta:
       id: fld_person_errors
       created: 1761436800000
       modified: 1761436800000
-      sortKey: -700
+      sortKey: -500
     children:
-      - name: "Registration: нет обязательных полей (400)"
+      - name: "Create: нет обязательных полей (400)"
         meta:
-          id: req_person_err_bad_request
+          id: req_user_err_bad_request
           created: 1761436800000
           modified: 1761436800000
           sortKey: -1000
         method: POST
-        url: "{{ _.baseUrl }}/api/v1/persons/registration"
+        url: "{{ _.baseUrl }}/api/v1/users/registration"
         headers:
           - name: Content-Type
             value: application/json
+        authentication:
+          type: bearer
+          token: "{{ _.serviceToken }}"
         body:
           mimeType: application/json
           text: |-
-            {
-              "email": "bad-request@example.com"
-            }
+            { "email": "bad-request@example.com" }
         scripts:
           afterResponse: |-
-            insomnia.test('400 BAD_REQUEST', () => {
+            insomnia.test('400 VALIDATION_FAILED', () => {
               insomnia.expect(insomnia.response.code).to.eql(400);
-              insomnia.expect(insomnia.response.json().error).to.eql('BAD_REQUEST');
+              insomnia.expect(insomnia.response.json().code).to.eql('VALIDATION_FAILED');
             });
-      - name: "Registration: email занят (409)"
+      - name: "Create: email занят (409)"
         meta:
-          id: req_person_err_conflict
+          id: req_user_err_conflict
           created: 1761436800000
           modified: 1761436800000
           sortKey: -900
         method: POST
-        url: "{{ _.baseUrl }}/api/v1/persons/registration"
+        url: "{{ _.baseUrl }}/api/v1/users/registration"
         headers:
           - name: Content-Type
             value: application/json
+        authentication:
+          type: bearer
+          token: "{{ _.serviceToken }}"
         body:
           mimeType: application/json
           text: |-
-            {
-              "email": "taken@example.com",
-              "firstName": "Ivan",
-              "lastName": "Ivanov"
-            }
+            { "email": "taken@example.com", "firstName": "Ivan", "lastName": "Ivanov" }
         scripts:
           afterResponse: |-
-            insomnia.test('409 CONFLICT', () => {
+            insomnia.test('409 EMAIL_ALREADY_EXISTS', () => {
               insomnia.expect(insomnia.response.code).to.eql(409);
-              insomnia.expect(insomnia.response.json().error).to.eql('CONFLICT');
+              insomnia.expect(insomnia.response.json().code).to.eql('EMAIL_ALREADY_EXISTS');
             });
-      - name: "Get by userUid: не найден (404, только реальный сервис)"
+      - name: "Get: пользователь не найден (404)"
         meta:
-          id: req_person_err_not_found
+          id: req_user_err_not_found
           created: 1761436800000
           modified: 1761436800000
           sortKey: -800
         method: GET
-        url: "{{ _.baseUrl }}/api/v1/persons/00000000-0000-0000-0000-000000000000"
+        url: "{{ _.baseUrl }}/api/v1/users/00000000-0000-0000-0000-000000000000"
+        authentication:
+          type: bearer
+          token: "{{ _.serviceToken }}"
         scripts:
           afterResponse: |-
-            insomnia.test('404 NOT_FOUND', () => {
+            insomnia.test('404 USER_NOT_FOUND', () => {
               insomnia.expect(insomnia.response.code).to.eql(404);
-              insomnia.expect(insomnia.response.json().error).to.eql('NOT_FOUND');
+              insomnia.expect(insomnia.response.json().code).to.eql('USER_NOT_FOUND');
             });
 environments:
   name: Base Environment
@@ -149,5 +217,6 @@ environments:
     isPrivate: false
   data:
     baseUrl: http://localhost:8082
+    serviceToken: local-service-token
     email: ""
     userUid: ""

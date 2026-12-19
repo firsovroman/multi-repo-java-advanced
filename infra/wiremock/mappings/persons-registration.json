@@ -12,13 +12,14 @@
       },
       "response": {
         "status": 409,
-        "headers": { "Content-Type": "application/json" },
+        "headers": { "Content-Type": "application/problem+json" },
         "jsonBody": {
-          "timestamp": "{{now}}",
-          "path": "/api/v1/persons/registration",
+          "type": "https://payment-platform.example/problems/email-already-exists",
+          "title": "Conflict",
+          "instance": "/api/v1/persons/registration",
           "status": 409,
-          "error": "CONFLICT",
-          "message": "Пользователь с таким email уже существует",
+          "code": "EMAIL_ALREADY_EXISTS",
+          "detail": "Пользователь с таким email уже существует",
           "traceId": "{{request.headers.traceparent}}",
           "details": []
         },
@@ -58,13 +59,14 @@
       },
       "response": {
         "status": 400,
-        "headers": { "Content-Type": "application/json" },
+        "headers": { "Content-Type": "application/problem+json" },
         "jsonBody": {
-          "timestamp": "{{now}}",
-          "path": "/api/v1/persons/registration",
+          "type": "https://payment-platform.example/problems/validation-failed",
+          "title": "Bad Request",
+          "instance": "/api/v1/persons/registration",
           "status": 400,
-          "error": "BAD_REQUEST",
-          "message": "Ошибка валидации запроса",
+          "code": "VALIDATION_FAILED",
+          "detail": "Ошибка валидации запроса",
           "traceId": "",
           "details": []
         },

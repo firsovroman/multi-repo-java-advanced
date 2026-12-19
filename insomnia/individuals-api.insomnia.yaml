@@ -35,12 +35,12 @@ collection:
       afterResponse: |-
         insomnia.test('201 Created', () => insomnia.expect(insomnia.response.code).to.eql(201));
         const body = insomnia.response.json();
-        insomnia.test('userId и токены', () => {
-          insomnia.expect(body.userId).to.be.a('string');
+        insomnia.test('userUid и токены', () => {
+          insomnia.expect(body.userUid).to.be.a('string');
           insomnia.expect(body.accessToken).to.be.a('string');
           insomnia.expect(body.tokenType).to.eql('Bearer');
         });
-        insomnia.baseEnvironment.set('userUid', body.userId);
+        insomnia.baseEnvironment.set('userUid', body.userUid);
         insomnia.baseEnvironment.set('accessToken', body.accessToken);
         insomnia.baseEnvironment.set('refreshToken', body.refreshToken);
   - name: 2. Login
@@ -65,7 +65,7 @@ collection:
       afterResponse: |-
         insomnia.test('200 OK', () => insomnia.expect(insomnia.response.code).to.eql(200));
         const body = insomnia.response.json();
-        insomnia.test('тот же userId', () => insomnia.expect(body.userId).to.eql(insomnia.baseEnvironment.get('userUid')));
+        insomnia.test('тот же userUid', () => insomnia.expect(body.userUid).to.eql(insomnia.baseEnvironment.get('userUid')));
         insomnia.baseEnvironment.set('accessToken', body.accessToken);
         insomnia.baseEnvironment.set('refreshToken', body.refreshToken);
   - name: 3. Refresh token
@@ -106,7 +106,7 @@ collection:
       afterResponse: |-
         insomnia.test('200 OK', () => insomnia.expect(insomnia.response.code).to.eql(200));
         const body = insomnia.response.json();
-        insomnia.test('userId из токена', () => insomnia.expect(body.userId).to.eql(insomnia.baseEnvironment.get('userUid')));
+        insomnia.test('userUid из токена', () => insomnia.expect(body.userUid).to.eql(insomnia.baseEnvironment.get('userUid')));
         insomnia.test('роль USER', () => insomnia.expect(body.roles).to.include('USER'));
   - name: Errors
     meta:
@@ -138,9 +138,9 @@ collection:
             }
         scripts:
           afterResponse: |-
-            insomnia.test('400 PASSWORD_MISMATCH', () => {
+            insomnia.test('400 PASSWORDS_DO_NOT_MATCH', () => {
               insomnia.expect(insomnia.response.code).to.eql(400);
-              insomnia.expect(insomnia.response.json().error).to.eql('PASSWORD_MISMATCH');
+              insomnia.expect(insomnia.response.json().code).to.eql('PASSWORDS_DO_NOT_MATCH');
             });
       - name: "Registration: email занят (409)"
         meta:
@@ -165,9 +165,9 @@ collection:
             }
         scripts:
           afterResponse: |-
-            insomnia.test('409 CONFLICT', () => {
+            insomnia.test('409 EMAIL_ALREADY_EXISTS', () => {
               insomnia.expect(insomnia.response.code).to.eql(409);
-              insomnia.expect(insomnia.response.json().error).to.eql('CONFLICT');
+              insomnia.expect(insomnia.response.json().code).to.eql('EMAIL_ALREADY_EXISTS');
             });
       - name: "Login: неверный пароль (401)"
         meta:
@@ -191,7 +191,7 @@ collection:
           afterResponse: |-
             insomnia.test('401 INVALID_CREDENTIALS', () => {
               insomnia.expect(insomnia.response.code).to.eql(401);
-              insomnia.expect(insomnia.response.json().error).to.eql('INVALID_CREDENTIALS');
+              insomnia.expect(insomnia.response.json().code).to.eql('INVALID_CREDENTIALS');
             });
       - name: "Me: без токена (401)"
         meta:
@@ -205,7 +205,7 @@ collection:
           afterResponse: |-
             insomnia.test('401 UNAUTHORIZED', () => {
               insomnia.expect(insomnia.response.code).to.eql(401);
-              insomnia.expect(insomnia.response.json().error).to.eql('UNAUTHORIZED');
+              insomnia.expect(insomnia.response.json().code).to.eql('UNAUTHORIZED');
             });
   - name: Actuator
     meta:

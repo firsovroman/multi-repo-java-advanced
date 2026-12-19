@@ -5,8 +5,8 @@ plugins {
     alias(libs.plugins.openapi.generator)
 }
 
-group = "com.example"
-version = "0.0.1-SNAPSHOT"
+group = "com.paymentplatform"
+version = "1.0.0"
 
 java {
     toolchain {

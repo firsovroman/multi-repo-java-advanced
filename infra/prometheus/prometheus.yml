@@ -1,8 +1,5 @@
+# Prometheus работает в push-модели: метрики присылает Grafana Alloy через remote_write
+# (флаг --web.enable-remote-write-receiver в docker-compose.yml). Цели опроса описаны в infra/alloy/config.alloy,
+# поэтому новый сервис не требует правки этого файла.
 global:
   scrape_interval: 15s
-
-scrape_configs:
-  - job_name: "individuals-api"
-    metrics_path: "/actuator/prometheus"
-    static_configs:
-      - targets: ["individuals-api:8081"]
