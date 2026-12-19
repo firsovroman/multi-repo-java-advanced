@@ -12,7 +12,8 @@ import java.time.Instant;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Административный токен Keycloak, полученный через client_credentials service account клиента individuals-api.
+ * Токен service account клиента individuals-api для Admin REST API и вызовов person-service,
+ * полученный через client_credentials.
  * <p>
  * Токен хранится в {@link TokenContextHolder} до истечения срока жизни (с запасом {@link #EXPIRY_MARGIN}).
  * Если токена нет или он истёк, параллельные запросы ждут один вызов token endpoint; ошибки не сохраняются.

@@ -1,6 +1,6 @@
 package com.paymentplatform.individuals.security;
 
-import com.paymentplatform.individuals.api.model.ErrorResponse;
+import com.paymentplatform.individuals.api.model.Problem;
 import com.paymentplatform.individuals.error.ErrorCode;
 import com.paymentplatform.individuals.error.ErrorResponseFactory;
 import com.paymentplatform.individuals.logging.LogContext;
@@ -20,7 +20,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.util.List;
 
 /**
- * Ответы 401/403 из Spring Security в формате {@link ErrorResponse}.
+ * Ответы 401/403 из Spring Security в формате RFC 9457 {@link Problem}.
  */
 @Component
 public class JsonSecurityErrorHandler implements ServerAuthenticationEntryPoint, ServerAccessDeniedHandler {
@@ -45,10 +45,10 @@ public class JsonSecurityErrorHandler implements ServerAuthenticationEntryPoint,
 
     private Mono<Void> write(ServerWebExchange exchange, HttpStatus status, ErrorCode code, String message) {
         LogContext.putErrorCode(exchange, code);
-        ErrorResponse body = errorResponseFactory.create(exchange, status, code.name(), message, List.of());
+        Problem body = errorResponseFactory.create(exchange, status, code.name(), message, List.of());
         ServerHttpResponse response = exchange.getResponse();
         response.setStatusCode(status);
-        response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+        response.getHeaders().setContentType(MediaType.APPLICATION_PROBLEM_JSON);
         if (status == HttpStatus.UNAUTHORIZED) {
             response.getHeaders().set(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
         }

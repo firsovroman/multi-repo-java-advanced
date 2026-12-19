@@ -95,7 +95,7 @@ make health    # = bash scripts/healthcheck.sh; ждёт готовности д
 Поступление телеметрии проверяется так:
 - метрики: в Prometheus запрос `up` возвращает 1 для `individuals-api`, `keycloak` и двух `postgres`;
 - журналы: в Grafana → Explore → Loki запрос `{service="individuals-api"}`;
-- трассы: `traceId` из журнала или из `ErrorResponse` ищется в Grafana → Explore → Tempo.
+- трассы: `traceId` из журнала или из `Problem` ищется в Grafana → Explore → Tempo.
 
 ## Конфигурация individuals-api
 
@@ -119,8 +119,9 @@ make health    # = bash scripts/healthcheck.sh; ждёт готовности д
 иначе хранилище трасс быстро переполняется. Секреты и пароли стенда (`KEYCLOAK_CLIENT_SECRET`, `*_DB_PASSWORD`,
 `GRAFANA_ADMIN_PASSWORD` и т. д.) можно переопределить переменными окружения или файлом `.env` рядом с `docker-compose.yml`.
 
-Административный токен Keycloak (client_credentials) хранится в `TokenContextHolder`, пока не истечёт срок
-его жизни минус 30 с. До этого момента token endpoint повторно не вызывается.
+Токен сервисной учётной записи Keycloak (client_credentials) хранится в `TokenContextHolder`, пока не истечёт
+срок его жизни минус 30 с, и используется для Admin REST API и вызовов person-service. Пользовательский токен
+в person-service не передаётся. До истечения срока token endpoint повторно не вызывается.
 
 ## Примеры вызовов
 
@@ -147,26 +148,29 @@ curl http://localhost:8081/api/v1/auth/me -H "Authorization: Bearer <jwt>"
 #  "firstName":"Ivan","lastName":"Ivanov","roles":["USER"],"emailVerified":false}
 ```
 
-Ошибки возвращаются в едином формате `ErrorResponse`; код бизнес-ошибки — в поле `error`:
+Ошибки возвращаются в формате RFC 9457 `Problem` с типом содержимого `application/problem+json`;
+код бизнес-ошибки — в расширении `code`:
 
 ```json
-{"timestamp":"2026-06-08T10:15:30Z","path":"/api/v1/auth/registration","status":409,
- "error":"CONFLICT","message":"Пользователь с таким email уже существует",
+{"type":"https://payment-platform.example/problems/email-already-exists","title":"Conflict",
+ "instance":"/api/v1/auth/registration","status":409,"code":"EMAIL_ALREADY_EXISTS",
+ "detail":"Пользователь с таким email уже существует",
  "traceId":"803b448a0489f84084905d3093480352","details":[]}
 ```
 
-| Ситуация | HTTP | `error` |
+| Ситуация | HTTP | `code` |
 |---|---|---|
-| невалидный запрос | 400 | `VALIDATION_ERROR` |
-| пароль и подтверждение не совпадают | 400 | `PASSWORD_MISMATCH` |
+| невалидный запрос | 400 | `VALIDATION_FAILED` |
+| пароль и подтверждение не совпадают | 400 | `PASSWORDS_DO_NOT_MATCH` |
 | неверный email или пароль | 401 | `INVALID_CREDENTIALS` |
 | refresh token недействителен | 401 | `INVALID_REFRESH_TOKEN` |
 | нет или неверный Bearer token | 401 | `UNAUTHORIZED` |
-| email уже существует (person-service) | 409 | `CONFLICT` |
-| person создан, учётная запись Keycloak не создана или пароль не установлен | 500 | `REGISTRATION_INCONSISTENT` (+ `userId` в `details`) |
+| email уже существует (person-service) | 409 | `EMAIL_ALREADY_EXISTS` |
+| person создан, учётная запись Keycloak не создана | 500 | `REGISTRATION_INCONSISTENT` (+ `userId` в `details`) |
 | внешний сервис вернул неожиданную ошибку | 502 | `EXTERNAL_SERVICE_ERROR` |
 | учётная запись создана, но токены не получены | 503 | `KEYCLOAK_UNAVAILABLE` |
-| внешний сервис недоступен | 503 | `EXTERNAL_SERVICE_UNAVAILABLE` |
+| person-service недоступен | 503 | `PERSON_SERVICE_UNAVAILABLE` |
+| Keycloak недоступен | 503 | `KEYCLOAK_UNAVAILABLE` |
 
 Проверить частичный сбой: `docker compose stop keycloak`, выполнить регистрацию, затем `docker compose start keycloak`.
 В журнале появится ERROR-запись с `"event":"INCONSISTENT_REGISTRATION"` и `userUid`.
@@ -210,8 +214,8 @@ stdout всех контейнеров ──docker.sock───► Alloy ─�
 - **Метрики**. Alloy сам опрашивает `/actuator/prometheus` individuals-api, `keycloak:9000/metrics` и обе базы
   через встроенный postgres_exporter, а затем пушит метрики в Prometheus (`--web.enable-remote-write-receiver`).
   Поэтому при добавлении сервиса конфигурацию Prometheus менять не нужно. Прикладные метрики: `auth_registration_total`,
-  `auth_registration_success_total`, `auth_registration_failure_total`, `auth_login_total`, `auth_login_failure_total`,
-  `auth_refresh_total`; таймеры `external_keycloak_requests_seconds` и `external_person_service_requests_seconds`
+  `auth_login_total` и `auth_refresh_total` с меткой `result` (`success`, `rejected`, `failed`), а также
+  `auth_registration_inconsistent_total`; таймеры `external_keycloak_requests_seconds` и `external_person_service_requests_seconds`
   (теги `operation`, `outcome`).
 - **Журналы**. Сервисы пишут в stdout, Alloy читает журналы контейнеров стенда через `docker.sock` и отправляет их
   в Loki с метками `service` и `container`. Журнал individuals-api — JSON (ECS, встроенное structured logging

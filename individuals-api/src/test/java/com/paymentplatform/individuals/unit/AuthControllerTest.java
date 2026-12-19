@@ -11,6 +11,7 @@ import com.paymentplatform.individuals.error.InconsistentRegistrationException;
 import com.paymentplatform.individuals.error.InvalidCredentialsException;
 import com.paymentplatform.individuals.error.PasswordMismatchException;
 import com.paymentplatform.individuals.error.PersonNotFoundException;
+import com.paymentplatform.individuals.metrics.AuthMetrics;
 import com.paymentplatform.individuals.security.JsonSecurityErrorHandler;
 import com.paymentplatform.individuals.security.SecurityConfig;
 import com.paymentplatform.individuals.service.AuthService;
@@ -62,6 +63,9 @@ class AuthControllerTest {
     @MockitoBean
     private ReactiveJwtDecoder jwtDecoder;
 
+    @MockitoBean
+    private AuthMetrics authMetrics;
+
     @Test
     void registrationReturns201WithTokens() {
         when(authService.register(any())).thenReturn(Mono.just(new TokenResponse(USER_UID, "access", "refresh", 300L, "Bearer")));
@@ -83,11 +87,14 @@ class AuthControllerTest {
 
         post("/api/v1/auth/registration", REGISTRATION)
                 .expectStatus().isBadRequest()
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
                 .expectBody()
-                .jsonPath("$.error").isEqualTo("PASSWORD_MISMATCH")
+                .jsonPath("$.code").isEqualTo("PASSWORDS_DO_NOT_MATCH")
                 .jsonPath("$.status").isEqualTo(400)
-                .jsonPath("$.path").isEqualTo("/api/v1/auth/registration")
-                .jsonPath("$.timestamp").exists()
+                .jsonPath("$.instance").isEqualTo("/api/v1/auth/registration")
+                .jsonPath("$.type").exists()
+                .jsonPath("$.title").isEqualTo("Bad Request")
+                .jsonPath("$.detail").exists()
                 .jsonPath("$.traceId").exists();
     }
 
@@ -96,10 +103,11 @@ class AuthControllerTest {
         post("/api/v1/auth/registration", "{\"email\":\"not-an-email\",\"password\":\"short\"}")
                 .expectStatus().isBadRequest()
                 .expectBody()
-                .jsonPath("$.error").isEqualTo("VALIDATION_ERROR")
+                .jsonPath("$.code").isEqualTo("VALIDATION_FAILED")
                 .jsonPath("$.details").isNotEmpty();
 
         verify(authService, never()).register(any());
+        verify(authMetrics).registrationRejected();
     }
 
     @Test
@@ -116,7 +124,7 @@ class AuthControllerTest {
         post("/api/v1/auth/registration", registration(emailOfLength(256)))
                 .expectStatus().isBadRequest()
                 .expectBody()
-                .jsonPath("$.error").isEqualTo("VALIDATION_ERROR")
+                .jsonPath("$.code").isEqualTo("VALIDATION_FAILED")
                 .jsonPath("$.details[0]").value(detail -> assertThat((String) detail).startsWith("email:"));
 
         verify(authService, never()).register(any());
@@ -127,7 +135,9 @@ class AuthControllerTest {
         post("/api/v1/auth/login", "{")
                 .expectStatus().isBadRequest()
                 .expectBody()
-                .jsonPath("$.error").isEqualTo("VALIDATION_ERROR");
+                .jsonPath("$.code").isEqualTo("VALIDATION_FAILED");
+
+        verify(authMetrics).loginRejected();
     }
 
     @Test
@@ -137,9 +147,22 @@ class AuthControllerTest {
 
         post("/api/v1/auth/registration", REGISTRATION)
                 .expectStatus().isEqualTo(409)
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
                 .expectBody()
-                .jsonPath("$.error").isEqualTo("CONFLICT")
-                .jsonPath("$.message").isEqualTo("Пользователь с таким email уже существует");
+                .jsonPath("$.code").isEqualTo("EMAIL_ALREADY_EXISTS")
+                .jsonPath("$.detail").isEqualTo("Пользователь с таким email уже существует");
+    }
+
+    @Test
+    void personServiceUnavailableReturns503WithSpecificCode() {
+        when(authService.register(any())).thenReturn(Mono.error(
+                new ExternalServiceUnavailableException("person-service", null)));
+
+        post("/api/v1/auth/registration", REGISTRATION)
+                .expectStatus().isEqualTo(503)
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectBody()
+                .jsonPath("$.code").isEqualTo("PERSON_SERVICE_UNAVAILABLE");
     }
 
     @Test
@@ -151,7 +174,7 @@ class AuthControllerTest {
         post("/api/v1/auth/registration", REGISTRATION)
                 .expectStatus().isEqualTo(500)
                 .expectBody()
-                .jsonPath("$.error").isEqualTo("REGISTRATION_INCONSISTENT")
+                .jsonPath("$.code").isEqualTo("REGISTRATION_INCONSISTENT")
                 .jsonPath("$.details[0]").isEqualTo("userId: " + USER_UID);
     }
 
@@ -163,7 +186,7 @@ class AuthControllerTest {
         post("/api/v1/auth/login", "{\"email\":\"user@example.com\",\"password\":\"wrong\"}")
                 .expectStatus().isUnauthorized()
                 .expectBody()
-                .jsonPath("$.error").isEqualTo("INVALID_CREDENTIALS");
+                .jsonPath("$.code").isEqualTo("INVALID_CREDENTIALS");
     }
 
     @Test
@@ -184,7 +207,7 @@ class AuthControllerTest {
         post("/api/v1/auth/refresh-token", "{\"refreshToken\":\"refresh\"}")
                 .expectStatus().is5xxServerError()
                 .expectBody()
-                .jsonPath("$.error").isEqualTo("INTERNAL_ERROR");
+                .jsonPath("$.code").isEqualTo("INTERNAL_ERROR");
     }
 
     @Test
@@ -213,7 +236,7 @@ class AuthControllerTest {
                 .exchange()
                 .expectStatus().isEqualTo(500)
                 .expectBody()
-                .jsonPath("$.error").isEqualTo("INTERNAL_ERROR");
+                .jsonPath("$.code").isEqualTo("INTERNAL_ERROR");
     }
 
     @Test
@@ -222,8 +245,9 @@ class AuthControllerTest {
                 .exchange()
                 .expectStatus().isUnauthorized()
                 .expectHeader().valueEquals("WWW-Authenticate", "Bearer")
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
                 .expectBody()
-                .jsonPath("$.error").isEqualTo("UNAUTHORIZED");
+                .jsonPath("$.code").isEqualTo("UNAUTHORIZED");
     }
 
     @Test
@@ -235,8 +259,9 @@ class AuthControllerTest {
                 .exchange()
                 .expectStatus().isUnauthorized()
                 .expectHeader().valueEquals("WWW-Authenticate", "Bearer")
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
                 .expectBody()
-                .jsonPath("$.error").isEqualTo("UNAUTHORIZED");
+                .jsonPath("$.code").isEqualTo("UNAUTHORIZED");
 
         verify(authService, never()).currentUser(any());
     }
@@ -250,7 +275,7 @@ class AuthControllerTest {
                 .exchange()
                 .expectStatus().isUnauthorized()
                 .expectBody()
-                .jsonPath("$.error").isEqualTo("UNAUTHORIZED");
+                .jsonPath("$.code").isEqualTo("UNAUTHORIZED");
 
         verify(authService, never()).currentUser(any());
     }
@@ -275,7 +300,7 @@ class AuthControllerTest {
                 .exchange()
                 .expectStatus().isNotFound()
                 .expectBody()
-                .jsonPath("$.error").isEqualTo("NOT_FOUND");
+                .jsonPath("$.code").isEqualTo("NOT_FOUND");
     }
 
     private static Jwt bearerJwt(Map<String, Object> claims) {

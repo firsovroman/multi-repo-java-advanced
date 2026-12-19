@@ -23,6 +23,10 @@
         "description": "Администратор платформы"
       },
       {
+        "name": "SERVICE",
+        "description": "Сервисная учётная запись платформы"
+      },
+      {
         "name": "offline_access",
         "description": "${role_offline-access}"
       },
@@ -89,7 +93,7 @@
       "username": "service-account-individuals-api",
       "enabled": true,
       "serviceAccountClientId": "individuals-api",
-      "realmRoles": ["default-roles-payment-platform"],
+      "realmRoles": ["default-roles-payment-platform", "SERVICE"],
       "clientRoles": {
         "realm-management": ["manage-users", "view-users", "query-users"]
       }

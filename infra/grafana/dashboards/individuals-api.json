@@ -16,8 +16,7 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         { "refId": "A", "expr": "sum(auth_registration_total{application=\"individuals-api\"})", "legendFormat": "попытки" },
-        { "refId": "B", "expr": "sum(auth_registration_success_total{application=\"individuals-api\"})", "legendFormat": "успешно" },
-        { "refId": "C", "expr": "sum(auth_registration_failure_total{application=\"individuals-api\"})", "legendFormat": "ошибки" }
+        { "refId": "B", "expr": "sum by (result) (auth_registration_total{application=\"individuals-api\"})", "legendFormat": "{{result}}" }
       ]
     },
     {
@@ -28,7 +27,7 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         { "refId": "A", "expr": "sum(auth_login_total{application=\"individuals-api\"})", "legendFormat": "попытки" },
-        { "refId": "B", "expr": "sum(auth_login_failure_total{application=\"individuals-api\"})", "legendFormat": "ошибки" }
+        { "refId": "B", "expr": "sum by (result) (auth_login_total{application=\"individuals-api\"})", "legendFormat": "{{result}}" }
       ]
     },
     {
@@ -38,7 +37,7 @@
       "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
-        { "refId": "A", "expr": "sum(auth_refresh_total{application=\"individuals-api\"})", "legendFormat": "refresh" }
+        { "refId": "A", "expr": "sum by (result) (auth_refresh_total{application=\"individuals-api\"})", "legendFormat": "{{result}}" }
       ]
     },
     {
@@ -49,7 +48,7 @@
       "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
-        { "refId": "A", "expr": "sum(http_server_requests_seconds_count{application=\"individuals-api\", uri=\"/api/v1/auth/registration\", status=\"500\"}) or vector(0)", "legendFormat": "500" }
+        { "refId": "A", "expr": "sum(auth_registration_inconsistent_total{application=\"individuals-api\"}) or vector(0)", "legendFormat": "несогласованные" }
       ]
     },
     {
@@ -59,11 +58,9 @@
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
-        { "refId": "A", "expr": "sum(rate(auth_registration_success_total{application=\"individuals-api\"}[1m])) * 60", "legendFormat": "регистрации: успешно" },
-        { "refId": "B", "expr": "sum(rate(auth_registration_failure_total{application=\"individuals-api\"}[1m])) * 60", "legendFormat": "регистрации: ошибки" },
-        { "refId": "C", "expr": "sum(rate(auth_login_total{application=\"individuals-api\"}[1m])) * 60", "legendFormat": "входы" },
-        { "refId": "D", "expr": "sum(rate(auth_login_failure_total{application=\"individuals-api\"}[1m])) * 60", "legendFormat": "входы: ошибки" },
-        { "refId": "E", "expr": "sum(rate(auth_refresh_total{application=\"individuals-api\"}[1m])) * 60", "legendFormat": "refresh" }
+        { "refId": "A", "expr": "sum by (result) (rate(auth_registration_total{application=\"individuals-api\"}[1m])) * 60", "legendFormat": "регистрации: {{result}}" },
+        { "refId": "B", "expr": "sum by (result) (rate(auth_login_total{application=\"individuals-api\"}[1m])) * 60", "legendFormat": "входы: {{result}}" },
+        { "refId": "C", "expr": "sum by (result) (rate(auth_refresh_total{application=\"individuals-api\"}[1m])) * 60", "legendFormat": "refresh: {{result}}" }
       ]
     },
     {

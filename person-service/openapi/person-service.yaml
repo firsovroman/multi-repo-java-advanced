@@ -43,15 +43,16 @@ paths:
         '409':
           description: Пользователь с таким email уже существует
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/ErrorResponse'
+                $ref: '#/components/schemas/Problem'
               example:
-                timestamp: '2026-06-08T10:15:30Z'
-                path: /api/v1/persons/registration
+                type: 'https://payment-platform.example/problems/error'
+                title: 'Ошибка запроса'
+                instance: /api/v1/persons/registration
                 status: 409
-                error: CONFLICT
-                message: Пользователь с таким email уже существует
+                code: EMAIL_ALREADY_EXISTS
+                detail: Пользователь с таким email уже существует
                 traceId: 803b448a0489f84084905d3093480352
                 details: []
         '500':
@@ -121,44 +122,47 @@ components:
     BadRequest:
       description: Некорректный запрос
       content:
-        application/json:
+        application/problem+json:
           schema:
-            $ref: '#/components/schemas/ErrorResponse'
+            $ref: '#/components/schemas/Problem'
           example:
-            timestamp: '2026-06-08T10:15:30Z'
-            path: /api/v1/persons/registration
+            type: 'https://payment-platform.example/problems/error'
+            title: 'Ошибка запроса'
+            instance: /api/v1/persons/registration
             status: 400
-            error: BAD_REQUEST
-            message: Ошибка валидации запроса
+            code: VALIDATION_FAILED
+            detail: Ошибка валидации запроса
             traceId: 803b448a0489f84084905d3093480352
             details:
               - 'email: должно иметь формат адреса электронной почты'
     NotFound:
       description: Пользователь не найден
       content:
-        application/json:
+        application/problem+json:
           schema:
-            $ref: '#/components/schemas/ErrorResponse'
+            $ref: '#/components/schemas/Problem'
           example:
-            timestamp: '2026-06-08T10:15:30Z'
-            path: /api/v1/persons/3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e
+            type: 'https://payment-platform.example/problems/error'
+            title: 'Ошибка запроса'
+            instance: /api/v1/persons/3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e
             status: 404
-            error: NOT_FOUND
-            message: Пользователь не найден
+            code: NOT_FOUND
+            detail: Пользователь не найден
             traceId: 803b448a0489f84084905d3093480352
             details: []
     InternalError:
       description: Внутренняя ошибка сервиса
       content:
-        application/json:
+        application/problem+json:
           schema:
-            $ref: '#/components/schemas/ErrorResponse'
+            $ref: '#/components/schemas/Problem'
           example:
-            timestamp: '2026-06-08T10:15:30Z'
-            path: /api/v1/persons/registration
+            type: 'https://payment-platform.example/problems/error'
+            title: 'Ошибка запроса'
+            instance: /api/v1/persons/registration
             status: 500
-            error: INTERNAL_SERVER_ERROR
-            message: Внутренняя ошибка сервиса
+            code: INTERNAL_ERROR
+            detail: Внутренняя ошибка сервиса
             traceId: 803b448a0489f84084905d3093480352
             details: []
   schemas:
@@ -206,22 +210,26 @@ components:
         createdAt:
           type: string
           format: date-time
-    ErrorResponse:
+    Problem:
       type: object
-      description: Единая схема ошибки для всех сервисов платформы
-      required: [timestamp, path, status, error, message, traceId]
+      description: Ответ об ошибке по RFC 9457 с расширениями code, traceId и details
+      required: [type, title, status, detail, instance, code, traceId]
       properties:
-        timestamp:
+        type:
           type: string
-          format: date-time
-        path:
+          format: uri
+        title:
           type: string
         status:
           type: integer
-        error:
+        detail:
           type: string
-        message:
+        instance:
           type: string
+          format: uri
+        code:
+          type: string
+          description: Код бизнес-ошибки
         traceId:
           type: string
         details:

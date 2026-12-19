@@ -5,6 +5,7 @@ import com.paymentplatform.individuals.api.model.LoginRequest;
 import com.paymentplatform.individuals.api.model.RefreshTokenRequest;
 import com.paymentplatform.individuals.api.model.RegistrationRequest;
 import com.paymentplatform.individuals.api.model.TokenResponse;
+import com.paymentplatform.individuals.error.ApiException;
 import com.paymentplatform.individuals.error.ExternalServiceException;
 import com.paymentplatform.individuals.error.InconsistentRegistrationException;
 import com.paymentplatform.individuals.error.InvalidAccessTokenException;
@@ -55,29 +56,41 @@ public class AuthService {
     }
 
     public Mono<TokenResponse> register(RegistrationRequest request) {
-        return Mono.defer(() -> {
-                    metrics.registrationAttempt();
-                    return doRegister(request);
-                })
+        return Mono.defer(() -> doRegister(request))
                 .doOnSuccess(response -> metrics.registrationSuccess())
-                .doOnError(e -> metrics.registrationFailure());
+                .doOnError(e -> {
+                    if (isRejected(e)) {
+                        metrics.registrationRejected();
+                    } else {
+                        metrics.registrationFailed();
+                    }
+                });
     }
 
     public Mono<TokenResponse> login(LoginRequest request) {
-        return Mono.defer(() -> {
-                    metrics.loginAttempt();
-                    return keycloakGateway.login(normalizeEmail(request.getEmail()), request.getPassword());
-                })
+        return Mono.defer(() -> keycloakGateway.login(normalizeEmail(request.getEmail()), request.getPassword()))
                 .flatMap(this::toTokenResponse)
-                .doOnError(e -> metrics.loginFailure());
+                .doOnSuccess(response -> metrics.loginSuccess())
+                .doOnError(e -> {
+                    if (isRejected(e)) {
+                        metrics.loginRejected();
+                    } else {
+                        metrics.loginFailed();
+                    }
+                });
     }
 
     public Mono<TokenResponse> refresh(RefreshTokenRequest request) {
-        return Mono.defer(() -> {
-                    metrics.refresh();
-                    return keycloakGateway.refresh(request.getRefreshToken());
-                })
-                .flatMap(this::toTokenResponse);
+        return Mono.defer(() -> keycloakGateway.refresh(request.getRefreshToken()))
+                .flatMap(this::toTokenResponse)
+                .doOnSuccess(response -> metrics.refreshSuccess())
+                .doOnError(e -> {
+                    if (isRejected(e)) {
+                        metrics.refreshRejected();
+                    } else {
+                        metrics.refreshFailed();
+                    }
+                });
     }
 
     /**
@@ -116,10 +129,9 @@ public class AuthService {
     }
 
     private Mono<TokenResponse> registerInKeycloak(String email, RegistrationRequest request, UUID userUid) {
-        return keycloakGateway.createUser(email, request.getFirstName(), request.getLastName(), userUid)
-                .flatMap(keycloakUserId -> keycloakGateway.resetPassword(keycloakUserId, request.getPassword())
-                        .thenReturn(keycloakUserId))
+        return keycloakGateway.createUser(email, request.getFirstName(), request.getLastName(), request.getPassword(), userUid)
                 .onErrorMap(e -> {
+                    metrics.registrationInconsistent();
                     log.atError()
                             .setCause(e)
                             .addKeyValue("event", "REGISTRATION_INCONSISTENT")
@@ -127,12 +139,11 @@ public class AuthService {
                             .log("Domain user {} created in person-service, but Keycloak registration failed", userUid);
                     return new InconsistentRegistrationException(userUid, e);
                 })
-                .flatMap(keycloakUserId -> Mono.defer(() -> keycloakGateway.login(email, request.getPassword()))
-                        .doOnNext(tokens -> log.atInfo()
-                                .addKeyValue(LogContext.USER_UID, userUid)
-                                .addKeyValue("keycloakUserId", keycloakUserId)
-                                .log("User registered"))
-                        .onErrorMap(KeycloakUnavailableException::new))
+                .then(Mono.defer(() -> keycloakGateway.login(email, request.getPassword())))
+                .doOnNext(tokens -> log.atInfo()
+                        .addKeyValue(LogContext.USER_UID, userUid)
+                        .log("User registered"))
+                .onErrorMap(e -> !(e instanceof InconsistentRegistrationException), KeycloakUnavailableException::new)
                 .map(tokens -> toTokenResponse(userUid, tokens));
     }
 
@@ -153,6 +164,10 @@ public class AuthService {
     private static TokenResponse toTokenResponse(UUID userUid, KeycloakTokenResponse tokens) {
         return new TokenResponse(userUid, tokens.accessToken(), tokens.refreshToken(), tokens.expiresIn(),
                 tokens.tokenType() != null ? tokens.tokenType() : "Bearer");
+    }
+
+    private static boolean isRejected(Throwable error) {
+        return error instanceof ApiException apiException && apiException.getStatus().is4xxClientError();
     }
 
     private static String normalizeEmail(String email) {

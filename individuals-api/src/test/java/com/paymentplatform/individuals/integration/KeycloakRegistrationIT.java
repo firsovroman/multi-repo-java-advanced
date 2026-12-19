@@ -1,7 +1,7 @@
 package com.paymentplatform.individuals.integration;
 
 import com.paymentplatform.individuals.api.model.CurrentUserResponse;
-import com.paymentplatform.individuals.api.model.ErrorResponse;
+import com.paymentplatform.individuals.api.model.Problem;
 import com.paymentplatform.individuals.api.model.LoginRequest;
 import com.paymentplatform.individuals.api.model.RefreshTokenRequest;
 import com.paymentplatform.individuals.api.model.RegistrationRequest;
@@ -105,15 +105,15 @@ class KeycloakRegistrationIT extends AbstractIntegrationTest {
         stubPersonRegistration(email);
         register(email);
 
-        ResponseEntity<ErrorResponse> response = http.post().uri("/api/v1/auth/login")
+        ResponseEntity<Problem> response = http.post().uri("/api/v1/auth/login")
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(new LoginRequest(email, "wrong-password"))
                 .retrieve()
-                .toEntity(ErrorResponse.class).block();
+                .toEntity(Problem.class).block();
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         assertThat(response.getBody()).isNotNull();
-        assertThat(response.getBody().getError()).isEqualTo("INVALID_CREDENTIALS");
+        assertThat(response.getBody().getCode()).isEqualTo("INVALID_CREDENTIALS");
         assertThat(response.getBody().getTraceId()).isNotBlank();
     }
 
@@ -170,27 +170,27 @@ class KeycloakRegistrationIT extends AbstractIntegrationTest {
                 .willReturn(aResponse().withStatus(404).withHeader("Content-Type", "application/json")
                         .withBody("{\"status\":404,\"error\":\"NOT_FOUND\"}")));
 
-        ResponseEntity<ErrorResponse> response = http.get().uri("/api/v1/auth/me")
+        ResponseEntity<Problem> response = http.get().uri("/api/v1/auth/me")
                 .headers(headers -> headers.setBearerAuth(tokens.getAccessToken()))
                 .retrieve()
-                .toEntity(ErrorResponse.class).block();
+                .toEntity(Problem.class).block();
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
         assertThat(response.getBody()).isNotNull();
-        assertThat(response.getBody().getError()).isEqualTo("INTERNAL_ERROR");
+        assertThat(response.getBody().getCode()).isEqualTo("INTERNAL_ERROR");
         assertThat(output).contains("ERROR").contains("PERSON_NOT_FOUND").contains(userUid.toString());
     }
 
     @Test
     void meWithoutTokenReturns401InErrorFormat() {
-        ResponseEntity<ErrorResponse> response = http.get().uri("/api/v1/auth/me")
+        ResponseEntity<Problem> response = http.get().uri("/api/v1/auth/me")
                 .retrieve()
-                .toEntity(ErrorResponse.class).block();
+                .toEntity(Problem.class).block();
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         assertThat(response.getBody()).isNotNull();
-        assertThat(response.getBody().getError()).isEqualTo("UNAUTHORIZED");
-        assertThat(response.getBody().getPath()).isEqualTo("/api/v1/auth/me");
+        assertThat(response.getBody().getCode()).isEqualTo("UNAUTHORIZED");
+        assertThat(response.getBody().getInstance().toString()).isEqualTo("/api/v1/auth/me");
     }
 
     @Test
@@ -198,18 +198,18 @@ class KeycloakRegistrationIT extends AbstractIntegrationTest {
         String email = uniqueEmail();
         PERSON_SERVICE.stubFor(post(urlEqualTo("/api/v1/persons/registration"))
                 .withRequestBody(containing(email))
-                .willReturn(aResponse().withStatus(409).withHeader("Content-Type", "application/json")
-                        .withBody("{\"status\":409,\"error\":\"CONFLICT\"}")));
+                .willReturn(aResponse().withStatus(409).withHeader("Content-Type", "application/problem+json")
+                        .withBody("{\"status\":409,\"code\":\"EMAIL_ALREADY_EXISTS\"}")));
 
-        ResponseEntity<ErrorResponse> response = http.post().uri("/api/v1/auth/registration")
+        ResponseEntity<Problem> response = http.post().uri("/api/v1/auth/registration")
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(registrationRequest(email))
                 .retrieve()
-                .toEntity(ErrorResponse.class).block();
+                .toEntity(Problem.class).block();
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(response.getBody()).isNotNull();
-        assertThat(response.getBody().getError()).isEqualTo("CONFLICT");
+        assertThat(response.getBody().getCode()).isEqualTo("EMAIL_ALREADY_EXISTS");
         assertThat(keycloakAdmin.realm(REALM).users().searchByEmail(email, true)).isEmpty();
     }
 

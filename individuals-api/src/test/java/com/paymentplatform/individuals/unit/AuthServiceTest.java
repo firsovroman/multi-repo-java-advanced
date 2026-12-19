@@ -80,16 +80,16 @@ class AuthServiceTest {
     void validRegistrationCallsPersonServiceThenKeycloakAndReturnsTokens() {
         // UT-REG-001
         when(personGateway.registerPerson(EMAIL, "Ivan", "Ivanov")).thenReturn(Mono.just(USER_UID));
-        when(keycloakGateway.createUser(EMAIL, "Ivan", "Ivanov", USER_UID)).thenReturn(Mono.just(KEYCLOAK_USER_ID));
-        when(keycloakGateway.resetPassword(KEYCLOAK_USER_ID, PASSWORD)).thenReturn(Mono.empty());
+        when(keycloakGateway.createUser(EMAIL, "Ivan", "Ivanov", PASSWORD, USER_UID)).thenReturn(Mono.empty());
+
         when(keycloakGateway.login(EMAIL, PASSWORD)).thenReturn(Mono.just(TOKENS));
 
         TokenResponse response = authService.register(registration(" User@Example.com ", PASSWORD, PASSWORD)).block();
 
         InOrder order = inOrder(personGateway, keycloakGateway);
         order.verify(personGateway).registerPerson(EMAIL, "Ivan", "Ivanov");
-        order.verify(keycloakGateway).createUser(EMAIL, "Ivan", "Ivanov", USER_UID);
-        order.verify(keycloakGateway).resetPassword(KEYCLOAK_USER_ID, PASSWORD);
+        order.verify(keycloakGateway).createUser(EMAIL, "Ivan", "Ivanov", PASSWORD, USER_UID);
+
         order.verify(keycloakGateway).login(EMAIL, PASSWORD);
         order.verifyNoMoreInteractions();
 
@@ -100,8 +100,9 @@ class AuthServiceTest {
         assertThat(response.getExpiresIn()).isEqualTo(300);
         assertThat(response.getTokenType()).isEqualTo("Bearer");
         assertThat(counter("auth.registration")).isEqualTo(1);
-        assertThat(counter("auth.registration.success")).isEqualTo(1);
-        assertThat(counter("auth.registration.failure")).isZero();
+        assertThat(counter("auth.registration", "success")).isEqualTo(1);
+        assertThat(counter("auth.registration", "rejected")).isZero();
+        assertThat(counter("auth.registration", "failed")).isZero();
     }
 
     @Test
@@ -121,7 +122,8 @@ class AuthServiceTest {
                 .verify();
 
         verifyNoInteractions(personGateway, keycloakGateway);
-        assertThat(counter("auth.registration.failure")).isEqualTo(1);
+        assertThat(counter("auth.registration", "rejected")).isEqualTo(1);
+        assertThat(counter("auth.registration", "failed")).isZero();
     }
 
     @Test
@@ -135,7 +137,8 @@ class AuthServiceTest {
                 .verify();
 
         verifyNoInteractions(keycloakGateway);
-        assertThat(counter("auth.registration.failure")).isEqualTo(1);
+        assertThat(counter("auth.registration", "rejected")).isEqualTo(1);
+        assertThat(counter("auth.registration", "failed")).isZero();
     }
 
     @Test
@@ -143,7 +146,7 @@ class AuthServiceTest {
         // UT-REG-004
         when(personGateway.registerPerson(EMAIL, "Ivan", "Ivanov")).thenReturn(Mono.just(USER_UID));
         ExternalServiceUnavailableException keycloakDown = new ExternalServiceUnavailableException("keycloak", null);
-        when(keycloakGateway.createUser(EMAIL, "Ivan", "Ivanov", USER_UID)).thenReturn(Mono.error(keycloakDown));
+        when(keycloakGateway.createUser(EMAIL, "Ivan", "Ivanov", PASSWORD, USER_UID)).thenReturn(Mono.error(keycloakDown));
 
         StepVerifier.create(authService.register(registration(EMAIL, PASSWORD, PASSWORD)))
                 .expectErrorSatisfies(error -> assertThat(error).isInstanceOfSatisfying(InconsistentRegistrationException.class, e -> {
@@ -157,16 +160,17 @@ class AuthServiceTest {
         assertThat(output)
                 .contains("event=\"REGISTRATION_INCONSISTENT\"", "user_uid=\"" + USER_UID + "\"")
                 .doesNotContain(EMAIL, PASSWORD, TOKENS.accessToken(), TOKENS.refreshToken());
-        assertThat(counter("auth.registration.failure")).isEqualTo(1);
-        assertThat(counter("auth.registration.success")).isZero();
+        assertThat(counter("auth.registration", "failed")).isEqualTo(1);
+        assertThat(counter("auth.registration", "success")).isZero();
+        assertThat(counter("auth.registration.inconsistent")).isEqualTo(1);
     }
 
     @Test
     void tokenRequestFailureAfterKeycloakUserCreatedIsReportedAsKeycloakUnavailable() {
         // UT-REG-005
         when(personGateway.registerPerson(EMAIL, "Ivan", "Ivanov")).thenReturn(Mono.just(USER_UID));
-        when(keycloakGateway.createUser(EMAIL, "Ivan", "Ivanov", USER_UID)).thenReturn(Mono.just(KEYCLOAK_USER_ID));
-        when(keycloakGateway.resetPassword(KEYCLOAK_USER_ID, PASSWORD)).thenReturn(Mono.empty());
+        when(keycloakGateway.createUser(EMAIL, "Ivan", "Ivanov", PASSWORD, USER_UID)).thenReturn(Mono.empty());
+
         ExternalServiceUnavailableException keycloakDown = new ExternalServiceUnavailableException("keycloak", null);
         when(keycloakGateway.login(EMAIL, PASSWORD)).thenReturn(Mono.error(keycloakDown));
 
@@ -177,8 +181,9 @@ class AuthServiceTest {
                     assertThat(e.getCause()).isSameAs(keycloakDown);
                 }))
                 .verify();
-        assertThat(counter("auth.registration.failure")).isEqualTo(1);
-        assertThat(counter("auth.registration.success")).isZero();
+        assertThat(counter("auth.registration", "failed")).isEqualTo(1);
+        assertThat(counter("auth.registration", "success")).isZero();
+        assertThat(counter("auth.registration.inconsistent")).isZero();
     }
 
     @Test
@@ -195,7 +200,9 @@ class AuthServiceTest {
                 })
                 .verifyComplete();
         assertThat(counter("auth.login")).isEqualTo(1);
-        assertThat(counter("auth.login.failure")).isZero();
+        assertThat(counter("auth.login", "success")).isEqualTo(1);
+        assertThat(counter("auth.login", "rejected")).isZero();
+        assertThat(counter("auth.login", "failed")).isZero();
     }
 
     @Test
@@ -208,7 +215,8 @@ class AuthServiceTest {
                         ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED)))
                 .verify();
         assertThat(counter("auth.login")).isEqualTo(1);
-        assertThat(counter("auth.login.failure")).isEqualTo(1);
+        assertThat(counter("auth.login", "rejected")).isEqualTo(1);
+        assertThat(counter("auth.login", "failed")).isZero();
     }
 
     @Test
@@ -227,6 +235,9 @@ class AuthServiceTest {
                 })
                 .verifyComplete();
         assertThat(counter("auth.refresh")).isEqualTo(1);
+        assertThat(counter("auth.refresh", "success")).isEqualTo(1);
+        assertThat(counter("auth.refresh", "rejected")).isZero();
+        assertThat(counter("auth.refresh", "failed")).isZero();
     }
 
     @Test
@@ -236,6 +247,8 @@ class AuthServiceTest {
         StepVerifier.create(authService.refresh(new RefreshTokenRequest("expired")))
                 .expectError(InvalidRefreshTokenException.class)
                 .verify();
+        assertThat(counter("auth.refresh", "rejected")).isEqualTo(1);
+        assertThat(counter("auth.refresh", "failed")).isZero();
     }
 
     @Test
@@ -247,7 +260,8 @@ class AuthServiceTest {
                 .expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(ExternalServiceException.class,
                         ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.BAD_GATEWAY)))
                 .verify();
-        assertThat(counter("auth.login.failure")).isEqualTo(1);
+        assertThat(counter("auth.login", "failed")).isEqualTo(1);
+        assertThat(counter("auth.login", "rejected")).isZero();
     }
 
     @Test
@@ -258,6 +272,8 @@ class AuthServiceTest {
         StepVerifier.create(authService.refresh(new RefreshTokenRequest("refresh-token")))
                 .expectError(ExternalServiceException.class)
                 .verify();
+        assertThat(counter("auth.refresh", "failed")).isEqualTo(1);
+        assertThat(counter("auth.refresh", "rejected")).isZero();
     }
 
     @Test
@@ -337,6 +353,10 @@ class AuthServiceTest {
     }
 
     private double counter(String name) {
-        return meterRegistry.get(name).counter().count();
+        return meterRegistry.find(name).counters().stream().mapToDouble(counter -> counter.count()).sum();
+    }
+
+    private double counter(String name, String result) {
+        return meterRegistry.get(name).tag("result", result).counter().count();
     }
 }

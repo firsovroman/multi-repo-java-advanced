@@ -142,9 +142,9 @@
         {
           "name": "Registration: пароли не совпадают (400)",
           "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
-            "pm.test('400 PASSWORD_MISMATCH', () => {",
+            "pm.test('400 PASSWORDS_DO_NOT_MATCH', () => {",
             "  pm.response.to.have.status(400);",
-            "  pm.expect(pm.response.json().error).to.eql('PASSWORD_MISMATCH');",
+            "  pm.expect(pm.response.json().code).to.eql('PASSWORDS_DO_NOT_MATCH');",
             "});"
           ] } }],
           "request": {
@@ -160,9 +160,9 @@
         {
           "name": "Registration: email занят (409)",
           "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
-            "pm.test('409 CONFLICT', () => {",
+            "pm.test('409 EMAIL_ALREADY_EXISTS', () => {",
             "  pm.response.to.have.status(409);",
-            "  pm.expect(pm.response.json().error).to.eql('CONFLICT');",
+            "  pm.expect(pm.response.json().code).to.eql('EMAIL_ALREADY_EXISTS');",
             "});"
           ] } }],
           "request": {
@@ -180,7 +180,7 @@
           "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
             "pm.test('401 INVALID_CREDENTIALS', () => {",
             "  pm.response.to.have.status(401);",
-            "  pm.expect(pm.response.json().error).to.eql('INVALID_CREDENTIALS');",
+            "  pm.expect(pm.response.json().code).to.eql('INVALID_CREDENTIALS');",
             "});"
           ] } }],
           "request": {
@@ -198,7 +198,7 @@
           "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
             "pm.test('401 UNAUTHORIZED', () => {",
             "  pm.response.to.have.status(401);",
-            "  pm.expect(pm.response.json().error).to.eql('UNAUTHORIZED');",
+            "  pm.expect(pm.response.json().code).to.eql('UNAUTHORIZED');",
             "});"
           ] } }],
           "request": {

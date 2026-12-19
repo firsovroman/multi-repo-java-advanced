@@ -99,7 +99,7 @@ collection:
           afterResponse: |-
             insomnia.test('400 BAD_REQUEST', () => {
               insomnia.expect(insomnia.response.code).to.eql(400);
-              insomnia.expect(insomnia.response.json().error).to.eql('BAD_REQUEST');
+              insomnia.expect(insomnia.response.json().code).to.eql('VALIDATION_FAILED');
             });
       - name: "Registration: email занят (409)"
         meta:
@@ -124,7 +124,7 @@ collection:
           afterResponse: |-
             insomnia.test('409 CONFLICT', () => {
               insomnia.expect(insomnia.response.code).to.eql(409);
-              insomnia.expect(insomnia.response.json().error).to.eql('CONFLICT');
+              insomnia.expect(insomnia.response.json().code).to.eql('EMAIL_ALREADY_EXISTS');
             });
       - name: "Get by userUid: не найден (404, только реальный сервис)"
         meta:
@@ -138,7 +138,7 @@ collection:
           afterResponse: |-
             insomnia.test('404 NOT_FOUND', () => {
               insomnia.expect(insomnia.response.code).to.eql(404);
-              insomnia.expect(insomnia.response.json().error).to.eql('NOT_FOUND');
+              insomnia.expect(insomnia.response.json().code).to.eql('NOT_FOUND');
             });
 environments:
   name: Base Environment

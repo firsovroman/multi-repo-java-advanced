@@ -1,24 +1,27 @@
 package com.paymentplatform.individuals.error;
 
-import com.paymentplatform.individuals.api.model.ErrorResponse;
+import com.paymentplatform.individuals.api.model.Problem;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
 import io.micrometer.tracing.handler.TracingObservationHandler.TracingContext;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.server.reactive.observation.ServerRequestObservationContext;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
+import java.net.URI;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 /**
- * Собирает единый {@link ErrorResponse} с путём и traceId текущего запроса.
+ * Собирает ответ RFC 9457 с кодом бизнес-ошибки и traceId текущего запроса.
  */
 @Component
 public class ErrorResponseFactory {
+
+    private static final String PROBLEM_TYPE_PREFIX = "https://payment-platform.example/problems/";
 
     private final Tracer tracer;
 
@@ -26,10 +29,19 @@ public class ErrorResponseFactory {
         this.tracer = tracer;
     }
 
-    public ErrorResponse create(ServerWebExchange exchange, HttpStatusCode status, String error, String message,
-                                List<String> details) {
-        return new ErrorResponse(OffsetDateTime.now(ZoneOffset.UTC), exchange.getRequest().getPath().value(),
-                status.value(), error, message, currentTraceId(exchange))
+    public Problem create(ServerWebExchange exchange, HttpStatusCode status, String code, String detail,
+                          List<String> details) {
+        String title = Optional.ofNullable(HttpStatus.resolve(status.value()))
+                .map(HttpStatus::getReasonPhrase)
+                .orElse("Error");
+        return new Problem()
+                .type(URI.create(PROBLEM_TYPE_PREFIX + code.toLowerCase(Locale.ROOT).replace('_', '-')))
+                .title(title)
+                .status(status.value())
+                .detail(detail)
+                .instance(URI.create(exchange.getRequest().getURI().getRawPath()))
+                .code(code)
+                .traceId(currentTraceId(exchange))
                 .details(details);
     }
 

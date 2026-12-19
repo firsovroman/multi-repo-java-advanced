@@ -18,6 +18,7 @@ public record KeycloakUserRepresentation(
         String lastName,
         boolean enabled,
         boolean emailVerified,
-        Map<String, List<String>> attributes
+        Map<String, List<String>> attributes,
+        List<KeycloakCredentialRepresentation> credentials
 ) {
 }

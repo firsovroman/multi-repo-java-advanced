@@ -38,8 +38,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.ok;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
-import static com.github.tomakehurst.wiremock.client.WireMock.put;
-import static com.github.tomakehurst.wiremock.client.WireMock.putRequestedFor;
+
 import static com.github.tomakehurst.wiremock.client.WireMock.serviceUnavailable;
 import static com.github.tomakehurst.wiremock.client.WireMock.status;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
@@ -84,7 +83,7 @@ class KeycloakGatewayTest {
     }
 
     @Test
-    void createUserSendsUserUidAttributeAndReturnsIdFromLocation() {
+    void createUserSendsUserUidAndPasswordInOneRequest() {
         UUID userUid = UUID.randomUUID();
         stubAdminToken();
         server.stubFor(post(USERS_PATH)
@@ -93,10 +92,12 @@ class KeycloakGatewayTest {
                 .withRequestBody(matchingJsonPath("$.email", equalTo("user@example.com")))
                 .withRequestBody(matchingJsonPath("$.enabled", equalTo("true")))
                 .withRequestBody(matchingJsonPath("$.attributes.user_uid[0]", equalTo(userUid.toString())))
+                .withRequestBody(matchingJsonPath("$.credentials[0].type", equalTo("password")))
+                .withRequestBody(matchingJsonPath("$.credentials[0].value", equalTo("Str@ngPass!")))
+                .withRequestBody(matchingJsonPath("$.credentials[0].temporary", equalTo("false")))
                 .willReturn(created("kc-user-id")));
 
-        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", userUid))
-                .expectNext("kc-user-id")
+        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", "Str@ngPass!", userUid))
                 .verifyComplete();
     }
 
@@ -104,29 +105,22 @@ class KeycloakGatewayTest {
     void adminTokenIsCachedBetweenCalls() {
         stubAdminToken();
         server.stubFor(post(USERS_PATH).willReturn(created("kc-user-id")));
-        server.stubFor(put(USERS_PATH + "/kc-user-id/reset-password")
-                .withHeader(HttpHeaders.AUTHORIZATION, equalTo("Bearer admin-token"))
-                .withRequestBody(matchingJsonPath("$.type", equalTo("password")))
-                .withRequestBody(matchingJsonPath("$.value", equalTo("Str@ngPass!")))
-                .withRequestBody(matchingJsonPath("$.temporary", equalTo("false")))
-                .willReturn(aResponse().withStatus(204)));
 
-        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", UUID.randomUUID())
-                        .flatMap(keycloakUserId -> gateway.resetPassword(keycloakUserId, "Str@ngPass!")))
+        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", "Str@ngPass!", UUID.randomUUID())
+                        .then(gateway.createUser("other@example.com", "Petr", "Petrov", "Other@Pass1", UUID.randomUUID())))
                 .verifyComplete();
 
         server.verify(1, postRequestedFor(urlEqualTo(TOKEN_PATH)));
-        server.verify(1, putRequestedFor(urlEqualTo(USERS_PATH + "/kc-user-id/reset-password")));
+        server.verify(2, postRequestedFor(urlEqualTo(USERS_PATH)));
     }
 
     @Test
-    void createUserWithoutLocationHeaderFails() {
+    void createUserDoesNotRequireLocationHeader() {
         stubAdminToken();
         server.stubFor(post(USERS_PATH).willReturn(aResponse().withStatus(201)));
 
-        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", UUID.randomUUID()))
-                .expectError(IllegalStateException.class)
-                .verify();
+        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", "Str@ngPass!", UUID.randomUUID()))
+                .verifyComplete();
     }
 
     @Test
@@ -134,7 +128,7 @@ class KeycloakGatewayTest {
         stubAdminToken();
         server.stubFor(post(USERS_PATH).willReturn(status(HttpStatus.CONFLICT.value())));
 
-        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", UUID.randomUUID()))
+        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", "Str@ngPass!", UUID.randomUUID()))
                 .expectError(ExternalServiceException.class)
                 .verify();
     }
@@ -143,7 +137,7 @@ class KeycloakGatewayTest {
     void forbiddenAdminTokenIsExternalServiceError() {
         server.stubFor(tokenRequest().willReturn(status(HttpStatus.FORBIDDEN.value())));
 
-        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", UUID.randomUUID()))
+        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", "Str@ngPass!", UUID.randomUUID()))
                 .expectError(ExternalServiceException.class)
                 .verify();
     }
@@ -151,7 +145,7 @@ class KeycloakGatewayTest {
     @Test
     void failedAdminTokenIsNotCached() {
         server.stubFor(tokenRequest().willReturn(serviceUnavailable()));
-        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", UUID.randomUUID()))
+        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", "Str@ngPass!", UUID.randomUUID()))
                 .expectError(ExternalServiceUnavailableException.class)
                 .verify();
 
@@ -159,8 +153,8 @@ class KeycloakGatewayTest {
         stubAdminToken();
         server.stubFor(post(USERS_PATH).willReturn(created("kc-user-id")));
 
-        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", UUID.randomUUID()))
-                .expectNext("kc-user-id")
+        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", "Str@ngPass!", UUID.randomUUID()))
+
                 .verifyComplete();
     }
 
@@ -336,8 +330,8 @@ class KeycloakGatewayTest {
                 .withHeader(HttpHeaders.AUTHORIZATION, equalTo("Bearer admin-token"))
                 .willReturn(created("kc-user-id")));
 
-        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", UUID.randomUUID()))
-                .expectNext("kc-user-id")
+        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", "Str@ngPass!", UUID.randomUUID()))
+
                 .verifyComplete();
     }
 
@@ -349,7 +343,7 @@ class KeycloakGatewayTest {
     void incompleteAdminTokenResponseIsExternalServiceError(String body) {
         server.stubFor(tokenRequest().willReturn(okJson(body)));
 
-        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", UUID.randomUUID()))
+        StepVerifier.create(gateway.createUser("user@example.com", "Ivan", "Ivanov", "Str@ngPass!", UUID.randomUUID()))
                 .expectError(ExternalServiceException.class)
                 .verify();
         server.verify(0, postRequestedFor(urlEqualTo(USERS_PATH)));

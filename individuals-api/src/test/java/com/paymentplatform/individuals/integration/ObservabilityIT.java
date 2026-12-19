@@ -1,7 +1,8 @@
 package com.paymentplatform.individuals.integration;
 
-import com.paymentplatform.individuals.api.model.ErrorResponse;
+import com.paymentplatform.individuals.api.model.Problem;
 import com.paymentplatform.individuals.api.model.RegistrationRequest;
+import com.paymentplatform.individuals.security.KeycloakJwtClaims;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
 import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
 import io.opentelemetry.sdk.trace.data.SpanData;
@@ -13,6 +14,8 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -38,6 +41,9 @@ class ObservabilityIT extends AbstractIntegrationTest {
     @Autowired
     private InMemorySpanExporter spanExporter;
 
+    @Autowired
+    private ReactiveJwtDecoder jwtDecoder;
+
     @Test
     void prometheusEndpointExposesApplicationMetrics() {
         // IT-OBS-001
@@ -50,11 +56,12 @@ class ObservabilityIT extends AbstractIntegrationTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getBody())
                 .contains("auth_registration_total")
-                .contains("auth_registration_success_total")
-                .contains("auth_registration_failure_total")
+                .contains("auth_registration_inconsistent_total")
                 .contains("auth_login_total")
-                .contains("auth_login_failure_total")
                 .contains("auth_refresh_total")
+                .contains("result=\"success\"")
+                .contains("result=\"rejected\"")
+                .contains("result=\"failed\"")
                 .contains("external_keycloak_requests_seconds_count")
                 .contains("external_person_service_requests_seconds_count");
     }
@@ -82,8 +89,16 @@ class ObservabilityIT extends AbstractIntegrationTest {
         });
 
         List<LoggedRequest> personRequests = PERSON_SERVICE.findAll(postRequestedFor(urlEqualTo("/api/v1/persons/registration")));
-        assertThat(personRequests).anyMatch(request -> request.containsHeader("traceparent")
-                && request.getHeader("traceparent").contains(traceId));
+        LoggedRequest personRequest = personRequests.stream()
+                .filter(request -> request.containsHeader("traceparent") && request.getHeader("traceparent").contains(traceId))
+                .findFirst()
+                .orElseThrow();
+        String authorization = personRequest.getHeader("Authorization");
+        assertThat(authorization).startsWith("Bearer ");
+        Jwt serviceToken = jwtDecoder.decode(authorization.substring("Bearer ".length())).block();
+        assertThat(serviceToken).isNotNull();
+        assertThat(serviceToken.getClaimAsString("azp")).isEqualTo("individuals-api");
+        assertThat(KeycloakJwtClaims.realmRoles(serviceToken)).contains("SERVICE");
     }
 
     @Test
@@ -104,7 +119,7 @@ class ObservabilityIT extends AbstractIntegrationTest {
         assertThat(requestLog.path("spanId").asString()).matches("[0-9a-f]{16}");
         assertThat(requestLog.path("http").path("path").asString()).isEqualTo("/api/v1/auth/registration");
         assertThat(requestLog.path("http").path("method").asString()).isEqualTo("POST");
-        assertThat(requestLog.path("errorCode").asString()).isEqualTo("CONFLICT");
+        assertThat(requestLog.path("errorCode").asString()).isEqualTo("EMAIL_ALREADY_EXISTS");
     }
 
     /**
@@ -113,14 +128,14 @@ class ObservabilityIT extends AbstractIntegrationTest {
     private String registerWithConflict(String email) {
         PERSON_SERVICE.stubFor(post(urlEqualTo("/api/v1/persons/registration"))
                 .withRequestBody(containing(email))
-                .willReturn(aResponse().withStatus(409).withHeader("Content-Type", "application/json")
-                        .withBody("{\"status\":409,\"error\":\"CONFLICT\"}")));
+                .willReturn(aResponse().withStatus(409).withHeader("Content-Type", "application/problem+json")
+                        .withBody("{\"status\":409,\"code\":\"EMAIL_ALREADY_EXISTS\"}")));
 
-        ResponseEntity<ErrorResponse> response = http.post().uri("/api/v1/auth/registration")
+        ResponseEntity<Problem> response = http.post().uri("/api/v1/auth/registration")
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(new RegistrationRequest(email, "Str@ngPass!", "Str@ngPass!", "Ivan", "Ivanov"))
                 .retrieve()
-                .toEntity(ErrorResponse.class).block();
+                .toEntity(Problem.class).block();
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(response.getBody()).isNotNull();

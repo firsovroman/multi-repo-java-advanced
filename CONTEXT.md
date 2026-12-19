@@ -31,10 +31,10 @@
 3. В бизнес-слое используется только `userUid`. Keycloak `sub` (`keycloakUserId`) — техническая связка,
    главным идентификатором он не становится.
 4. Слои: `controller -> service -> gateway -> внешняя система`. Контроллеры без логики и без прямых вызовов Keycloak.
-5. Регистрация: person-service -> Keycloak (создание пользователя с атрибутом `user_uid`, `reset-password`)
+5. Регистрация: person-service -> Keycloak (один запрос создания пользователя с атрибутом `user_uid` и паролем)
    -> вход через token endpoint. В Keycloak — только после успешного доменного шага.
-6. Частичный сбой не скрывается: если person создан, но учётная запись Keycloak не создана или пароль
-   не установлен — ERROR-запись `event=INCONSISTENT_REGISTRATION` с `userUid` и ответ 500
+6. Частичный сбой не скрывается: если person создан, но учётная запись Keycloak не создана —
+   ERROR-запись `event=INCONSISTENT_REGISTRATION` с `userUid` и ответ 500
    `REGISTRATION_INCONSISTENT`. Если учётная запись готова, но токены не получены — ответ 503
    `KEYCLOAK_UNAVAILABLE` без события несогласованности. Полноценная компенсация — в следующих модулях.
 7. Пути `/api/v1/persons/registration`, `/api/v1/persons/{userUid}`, `/api/v1/persons/by-email` не переименовываются.
@@ -51,7 +51,7 @@
 | `service` | `AuthService` — оркестрация и метрики попыток |
 | `gateway` | `PersonGateway` — вызовы person-service через `PersonsApi` (HTTP Service Client) |
 | `keycloak` | `KeycloakGateway` (Admin REST API), `KeycloakTokenClient` (token endpoint), `KeycloakAdminTokenProvider` (client_credentials, один запрос на всех ждущих) + `TokenContextHolder` (токен и срок его жизни) |
-| `error` | исключения с HTTP-статусом и `ErrorCode`, `GlobalExceptionHandler`, `ErrorResponseFactory` (traceId) |
+| `error` | исключения с HTTP-статусом и `ErrorCode`, `GlobalExceptionHandler`, `ErrorResponseFactory` (RFC 9457 Problem, traceId) |
 | `security` | resource server (JWT Keycloak), JSON-ответы 401/403, разбор claims |
 | `metrics` | счётчики `auth.*`, таймеры `external.*.requests` |
 | `logging` | `LogContext` (поля `userUid`/`errorCode` запроса: атрибут exchange + Reactor Context), журнал запросов (`WebFilter`) |
@@ -66,7 +66,8 @@
 Realm `payment-platform` (`realm-export.json`): confidential client `individuals-api`
 (direct access grants + service account с ролями `realm-management`: `manage-users`, `view-users`, `query-users`),
 mapper атрибута `user_uid` в access/id token и userinfo, realm-роль `USER` входит в default roles,
-атрибут `user_uid` объявлен в user profile (редактирует только admin).
+сервисной учётной записи назначена роль `SERVICE` для вызовов person-service, атрибут `user_uid` объявлен
+в user profile (редактирует только admin).
 
 В docker Keycloak запущен с `KC_HOSTNAME=http://localhost:8080`: issuer в токенах — внешний адрес, а individuals-api
 ходит в Keycloak по `http://keycloak:8080` и проверяет подпись через `jwk-set-uri`, issuer — через `issuer-uri`.
@@ -86,7 +87,7 @@ Micrometer + OpenTelemetry, Grafana Alloy, Prometheus, Loki, Tempo, Grafana, Tes
 - Сжатие ответов в WebClient выключено (`HttpClientsConfig`): распаковка gzip в Netty 4.2 на JDK 25 падает
   с `UnsupportedOperationException: ByteBuffer derived from closeable shared sessions not supported`.
 - traceId/spanId в MDC восстанавливаются из Reactor Context (`spring.reactor.context-propagation=auto`); traceId в
-  `ErrorResponse` берётся из наблюдения HTTP-запроса, привязанного к exchange.
+  `Problem` берётся из наблюдения HTTP-запроса, привязанного к exchange.
 - Конфигурация individuals-api, зависящая от окружения, задаётся только переменными окружения (`application.yml`
   с умолчаниями для IDE; значения для контейнера — в `docker-compose.yml`). Профиля `docker` нет.
 - Телеметрия идёт только через Grafana Alloy (`infra/alloy/config.alloy`): сервисы шлют OTLP в Alloy, метрики Alloy

@@ -30,14 +30,14 @@ is_created() {
 }
 
 deadline=$((SECONDS + TIMEOUT))
-declare -A status
+status=()
 while :; do
   pending=0
-  for check in "${CHECKS[@]}"; do
-    IFS='|' read -r service target command <<<"$check"
-    if [ "${status[$service]:-}" = OK ]; then continue; fi
-    if ! is_created "$service"; then status[$service]=SKIP; continue; fi
-    if bash -c "$command" >/dev/null 2>&1; then status[$service]=OK; else status[$service]=FAIL; pending=1; fi
+  for i in "${!CHECKS[@]}"; do
+    IFS='|' read -r service target command <<<"${CHECKS[$i]}"
+    if [ "${status[$i]:-}" = OK ]; then continue; fi
+    if ! is_created "$service"; then status[$i]=SKIP; continue; fi
+    if bash -c "$command" >/dev/null 2>&1; then status[$i]=OK; else status[$i]=FAIL; pending=1; fi
   done
   [ "$pending" = 0 ] || [ "$SECONDS" -ge "$deadline" ] && break
   sleep 3
@@ -46,10 +46,10 @@ done
 failed=0
 # Заголовок выровнен вручную: printf считает ширину в байтах, а кириллица занимает по два байта на символ
 echo "СЕРВИС               СТАТУС ПРОВЕРКА"
-for check in "${CHECKS[@]}"; do
-  IFS='|' read -r service target _ <<<"$check"
-  printf '%-20s %-6s %s\n' "$service" "${status[$service]}" "$target"
-  [ "${status[$service]}" = FAIL ] && failed=1
+for i in "${!CHECKS[@]}"; do
+  IFS='|' read -r service target _ <<<"${CHECKS[$i]}"
+  printf '%-20s %-6s %s\n' "$service" "${status[$i]}" "$target"
+  [ "${status[$i]}" = FAIL ] && failed=1
 done
 
 if [ "$failed" = 1 ]; then
