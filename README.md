@@ -30,27 +30,35 @@ Payment Platform — модуль 1: individuals-api.
 
 ## Требования
 
-- Docker Engine + Docker Compose v2 (на Windows — Docker Desktop с WSL2). Для запуска стенда JDK не нужен:
-  образ individuals-api собирается внутри Docker;
+- Docker Engine + Docker Compose v2 (на Windows — Docker Desktop с WSL2);
+- JDK 17+ для запуска Gradle при отдельной публикации person-client, сборке и тестах вне Docker
+  (JDK 25 Gradle скачает сам: toolchain + foojay);
 - GNU Make и bash. На Windows — Git Bash или WSL, а `make` ставится отдельно, например
   `winget install ezwinports.make`. Без make подойдут команды `docker compose` из Makefile;
-- для сборки и тестов вне Docker — JDK 17+ для запуска Gradle (JDK 25 Gradle скачает сам: toolchain + foojay);
-- свободные порты: 3000, 3100, 3200, 4317, 4318, 5433, 5434, 8080, 8081, 8082, 9090, 12345.
+- свободные порты: 3000, 3100, 3200, 4317, 4318, 5433, 5434, 8080, 8081, 8082, 8091, 9090, 12345.
 
 ## Быстрый старт
 
 ```bash
-make up        # собрать образ individuals-api, поднять весь стенд и проверить его (make health)
-make help      # все команды
+make nexus           # запустить хранилище артефактов и дождаться готовности
+make publish-client  # отдельно опубликовать person-client:4.0.0 в maven-releases
+make up              # собрать образ, поднять весь стенд и проверить его (make health)
+make help            # все команды
 ```
 
-`make up` вызывает `docker compose up -d --build`. Dockerfile individuals-api двухстадийный: на JDK собираются
-person-client (в Maven Local стадии сборки) и `bootJar`, а итоговый образ на JRE содержит только jar.
-Заранее собирать что-то руками или публиковать в Nexus не нужно.
+По умолчанию публикация выполняется в `http://localhost:8091/repository/maven-releases/` с фиксированными для учебного
+стенда учётными данными `admin / admin`; они заданы прямо в Makefile и Compose. `make publish-client` запускает Nexus,
+если он ещё не запущен. При повторном запуске стенда публиковать неизменённую версию снова не нужно.
+
+`make up` вызывает `docker compose up -d --build`. Dockerfile individuals-api двухстадийный: на JDK собирается
+только `bootJar`, а зафиксированная версия person-client скачивается из Nexus. Итоговый образ на JRE содержит только jar.
+Перед первой сборкой и после повышения версии клиента нужно выполнить `make publish-client`.
 
 | Команда | Что поднимает |
 |---|---|
-| `make up` | весь стенд |
+| `make up` | весь стенд, включая Nexus |
+| `make nexus` / `make publish-client` | Nexus / отдельная публикация текущей версии person-client |
+| `make build` | образ individuals-api с зависимостью из Nexus |
 | `make individuals` | individuals-api + Keycloak (с БД) + заглушка person-service + наблюдаемость |
 | `make keycloak` | Keycloak с БД + наблюдаемость |
 | `make person` | БД person-service, миграции, заглушка person-service + наблюдаемость |
@@ -61,6 +69,7 @@ person-client (в Maven Local стадии сборки) и `bootJar`, а ито
 | Сервис | Адрес | Доступ |
 |---|---|---|
 | individuals-api | http://localhost:8081 | — |
+| Nexus | http://localhost:8091 | admin / admin |
 | Keycloak | http://localhost:8080 | admin / admin, realm `payment-platform` |
 | person-service (заглушка WireMock) | http://localhost:8082 | `taken@example.com` всегда даёт 409 |
 | Grafana | http://localhost:3000 | admin / admin, папка дашбордов *Payment Platform* |
@@ -82,6 +91,7 @@ make health    # = bash scripts/healthcheck.sh; ждёт готовности д
 
 | Сервис | Признак готовности |
 |---|---|
+| Nexus | `GET http://localhost:8091/service/rest/v1/status` → 200 |
 | individuals-api | `GET http://localhost:8081/actuator/health/readiness` → `{"status":"UP"}` |
 | Keycloak | `GET http://localhost:8080/realms/payment-platform/.well-known/openid-configuration` → 200 |
 | keycloak-postgres, person-postgres | `pg_isready` внутри контейнера |
@@ -177,7 +187,8 @@ curl http://localhost:8081/api/v1/auth/me -H "Authorization: Bearer <jwt>"
 
 ## Тесты
 
-Для интеграционных тестов нужен запущенный Docker (Testcontainers поднимает Keycloak и PostgreSQL).
+Для интеграционных тестов нужен запущенный Docker (Testcontainers поднимает Keycloak и PostgreSQL). Перед сборкой
+person-client и individuals-api текущая версия клиента должна быть опубликована через `make publish-client`.
 
 ```bash
 cd person-service && ./gradlew check    # openApiValidate + IT-DB-001 (Flyway на PostgreSQL)
@@ -237,18 +248,32 @@ stdout всех контейнеров ──docker.sock───► Alloy ─�
 
 ## Nexus
 
-person-client публикуется в Nexus (локально — http://localhost:8091, репозиторий `maven-releases`; Nexus запускается
-отдельным compose: `docker compose -f nexus/docker-compose.yml up -d`). Репозиторий подключается только конфигурацией, код менять не нужно:
+Nexus 3.97.2 входит в общий Compose и хранит данные в томе `nexus-data`. При запуске `make nexus` скрипт
+`scripts/nexus-onboarding.sh` принимает EULA Community Edition через REST API: без этого Nexus блокирует загрузку
+и скачивание компонентов. Клиент публикуется отдельно от сборки приложения, а individuals-api всегда разрешает
+`com.paymentplatform:person-client` через Nexus, без `mavenLocal()`.
 
 ```bash
-# ~/.gradle/gradle.properties или переменные окружения NEXUS_URL / NEXUS_USERNAME / NEXUS_PASSWORD
-nexusUrl=http://localhost:8091/repository/maven-releases/
-nexusUsername=admin
-nexusPassword=...
+# 1. Запуск хранилища
+make nexus
 
-cd person-client && ./gradlew publish
+# 2. Публикация конкретной версии из gradle/libs.versions.toml с admin/admin
+make publish-client
+# Эквивалент с явными параметрами:
+# cd person-client && NEXUS_URL=http://localhost:8091/repository/maven-releases/ \
+#   NEXUS_USERNAME=admin NEXUS_PASSWORD=admin ./gradlew publish
+
+# 3. Сборка приложения и запуск стенда
+make build
+make up
 ```
 
-Если `nexusUrl` задан, individuals-api берёт person-client из Nexus (`mavenLocal()` остаётся запасным вариантом
-для `publishToMavenLocal`). В `maven-releases` повторная публикация той же версии запрещена: после изменения
-контракта поднимите версию `person-client` в `gradle/libs.versions.toml`.
+Для Docker BuildKit Compose задаёт `NEXUS_BUILD_URL=http://host.docker.internal:8091/repository/maven-releases/`
+и пробрасывает `host.docker.internal` через `host-gateway`. Этот адрес отличается от хостового `NEXUS_URL`, потому что
+`localhost` внутри build-контейнера указывал бы на сам контейнер. Логин и пароль `admin / admin` переданы в Compose
+и Dockerfile непосредственно; такая конфигурация предназначена только для локального учебного стенда.
+
+Проверить опубликованную версию можно в Nexus → Browse → `maven-releases` или непосредственно по пути
+`repository/maven-releases/com/paymentplatform/person-client/4.0.0/`. В `maven-releases` повторная публикация той же
+версии запрещена: после изменения контракта или кода клиента поднимите `person-client` в `gradle/libs.versions.toml`,
+затем снова выполните `make publish-client` перед сборкой individuals-api.

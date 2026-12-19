@@ -3,6 +3,11 @@
 
 COMPOSE := docker compose
 
+NEXUS_URL      ?= http://localhost:8091/repository/maven-releases/
+NEXUS_USERNAME ?= admin
+NEXUS_PASSWORD ?= admin
+export NEXUS_URL NEXUS_USERNAME NEXUS_PASSWORD
+
 # Группы сервисов. Зависимости (depends_on) compose поднимает сам.
 OBSERVABILITY := prometheus loki tempo alloy grafana
 KEYCLOAK      := keycloak-postgres keycloak
@@ -13,14 +18,22 @@ INDIVIDUALS   := $(KEYCLOAK) person-service-stub individuals-api
 s ?= individuals-api
 
 .DEFAULT_GOAL := help
-.PHONY: help up down clean ps build observability keycloak person individuals logs restart health test
+.PHONY: help up nexus publish-client down clean ps build observability keycloak person individuals logs restart health test
 
 help: ## Показать список целей
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  make %-14s %s\n", $$1, $$2}'
 
-up: ## Поднять весь стенд (с пересборкой individuals-api) и проверить его
+up: ## Поднять весь стенд (клиент должен быть опубликован) и проверить его
 	$(COMPOSE) up -d --build
 	@$(MAKE) --no-print-directory health
+
+nexus: ## Запустить Nexus, дождаться готовности и принять EULA учебного стенда
+	$(COMPOSE) up -d --wait nexus
+	@bash scripts/nexus-onboarding.sh
+
+publish-client: nexus ## Опубликовать версию из libs.versions.toml в Nexus (admin/admin)
+	cd person-client && sh ./gradlew --no-daemon --console=plain \
+		-PnexusUrl="$(NEXUS_URL)" -PnexusUsername="$(NEXUS_USERNAME)" -PnexusPassword="$(NEXUS_PASSWORD)" publish
 
 observability: ## Только наблюдаемость: Prometheus, Loki, Tempo, Alloy, Grafana
 	$(COMPOSE) up -d $(OBSERVABILITY)
@@ -34,7 +47,7 @@ person: ## База person-service, миграции, заглушка person-se
 individuals: ## individuals-api с Keycloak и заглушкой person-service + наблюдаемость
 	$(COMPOSE) up -d --build $(INDIVIDUALS) $(OBSERVABILITY)
 
-build: ## Пересобрать образ individuals-api (двухстадийный Dockerfile)
+build: ## Собрать образ individuals-api с person-client из Nexus
 	$(COMPOSE) build individuals-api
 
 down: ## Остановить и удалить контейнеры (данные в контейнерах теряются)
@@ -57,5 +70,6 @@ health: ## Проверить, что всё поднялось (ждёт до 1
 
 test: ## Проверки всех модулей (нужен запущенный Docker для Testcontainers)
 	cd person-service && sh ./gradlew check
-	cd person-client && sh ./gradlew build publishToMavenLocal
-	cd individuals-api && sh ./gradlew check
+	cd person-client && sh ./gradlew build
+	cd individuals-api && sh ./gradlew \
+		-PnexusUrl="$(NEXUS_URL)" -PnexusUsername="$(NEXUS_USERNAME)" -PnexusPassword="$(NEXUS_PASSWORD)" check

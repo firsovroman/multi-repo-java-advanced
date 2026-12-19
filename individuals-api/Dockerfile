@@ -1,24 +1,23 @@
-# Двухстадийная сборка: ничего не нужно собирать руками заранее.
+# syntax=docker/dockerfile:1
+
+# Двухстадийная сборка: person-client должен быть заранее опубликован в Nexus.
 # Контекст сборки — корень монорепозитория (см. docker-compose.yml и .dockerignore):
-#   docker build -f individuals-api/Dockerfile -t individuals-api .
-# person-client собирается здесь же из контракта person-service и кладётся в Maven Local стадии сборки —
-# individuals-api по-прежнему зависит от опубликованного артефакта, а не от исходников (Nexus в образе не нужен).
+#   docker compose build individuals-api
 
 # --- стадия 1: сборка на JDK -------------------------------------------------------------------------------
 FROM eclipse-temurin:25-jdk AS build
 WORKDIR /workspace
 
 COPY gradle/libs.versions.toml gradle/libs.versions.toml
-COPY person-service/openapi person-service/openapi
-COPY person-client person-client
 COPY individuals-api individuals-api
+
+ARG NEXUS_URL
+ARG NEXUS_USERNAME=admin
+ARG NEXUS_PASSWORD=admin
 
 # Кеш Gradle (дистрибутив wrapper и зависимости) переживает пересборки образа
 RUN --mount=type=cache,target=/root/.gradle \
-    cd person-client && sh ./gradlew --no-daemon --console=plain publishToMavenLocal
-
-RUN --mount=type=cache,target=/root/.gradle \
-    cd individuals-api && sh ./gradlew --no-daemon --console=plain bootJar
+    cd individuals-api && sh ./gradlew --no-daemon --console=plain --refresh-dependencies bootJar
 
 # --- стадия 2: запуск на JRE ----------------------------------------------------------------------------------
 FROM eclipse-temurin:25-jre

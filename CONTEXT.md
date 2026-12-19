@@ -82,8 +82,9 @@ Micrometer + OpenTelemetry, Grafana Alloy, Prometheus, Loki, Tempo, Grafana, Tes
 
 - JDK HttpClient пробует апгрейд на HTTP/2 (h2c); WireMock рвёт такой поток, поэтому в заглушке и тестах h2c отключён
   (`--disable-http2-plain`, `http2PlainDisabled(true)`).
-- person-client публикуется в Nexus (`maven-releases`, локально http://localhost:8091); адрес и учётные данные — только
-  в `~/.gradle/gradle.properties` или переменных окружения, не в репозитории (см. README).
+- person-client публикуется в Nexus (`maven-releases`, локально http://localhost:8091); для учебного стенда учётные
+  данные `admin / admin` зафиксированы прямо в Makefile, Compose и Dockerfile (см. README). `make nexus` также принимает
+  EULA Community Edition через `scripts/nexus-onboarding.sh`, иначе Nexus 3.97 блокирует компоненты.
 - Сжатие ответов в WebClient выключено (`HttpClientsConfig`): распаковка gzip в Netty 4.2 на JDK 25 падает
   с `UnsupportedOperationException: ByteBuffer derived from closeable shared sessions not supported`.
 - traceId/spanId в MDC восстанавливаются из Reactor Context (`spring.reactor.context-propagation=auto`); traceId в
@@ -94,6 +95,7 @@ Micrometer + OpenTelemetry, Grafana Alloy, Prometheus, Loki, Tempo, Grafana, Tes
   забирает сам и пушит в Prometheus (remote_write), журналы читает из stdout контейнеров. Новый сервис стенда —
   это новая цель в `config.alloy` и свой дашборд в `infra/grafana/dashboards`.
 - Образ individuals-api собирается двухстадийно из корня репозитория (`individuals-api/Dockerfile`, `.dockerignore`).
-  Внутри стадии сборки person-client публикуется в Maven Local — зависимость по-прежнему через артефакт.
+  person-client заранее публикуется в Nexus отдельным шагом (`make publish-client`); Docker-сборка скачивает
+  зафиксированную в каталоге версию из `maven-releases` и не использует Maven Local.
 - groupId всех модулей — `com.paymentplatform`, версии без SNAPSHOT. После переименования пакетов нужен
   `cleanupOutput` у openApiGenerate (включён), иначе в `build/generated` остаются классы старых пакетов.

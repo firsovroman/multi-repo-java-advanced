@@ -1,8 +1,6 @@
-# Контекст сборки образов — корень репозитория. В него попадает только то, что нужно для сборки сервисов.
+# Контекст сборки individuals-api — корень репозитория: нужны приложение и общий каталог версий.
 *
 !gradle/libs.versions.toml
-!person-service/openapi/
-!person-client/
 !individuals-api/
 
 **/build/

@@ -12,6 +12,7 @@ TIMEOUT="${HEALTH_TIMEOUT:-180}"
 
 # сервис | что проверяем | команда проверки
 CHECKS=(
+  "nexus|http://localhost:8091/service/rest/v1/status|curl -fsS http://localhost:8091/service/rest/v1/status >/dev/null"
   "individuals-api|http://localhost:8081/actuator/health/readiness|curl -fsS http://localhost:8081/actuator/health/readiness | grep -q '\"UP\"'"
   "keycloak|http://localhost:8080/realms/payment-platform|curl -fsS http://localhost:8080/realms/payment-platform/.well-known/openid-configuration >/dev/null"
   "keycloak-postgres|pg_isready (localhost:5433)|docker compose exec -T keycloak-postgres pg_isready -q"

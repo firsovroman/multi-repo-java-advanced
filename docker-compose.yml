@@ -1,9 +1,28 @@
 # Локальный стенд платформы и individuals-api. Управление — через Makefile (make help), проверка — make health.
-# Образ individuals-api собирается двухстадийно прямо здесь: предварительная сборка руками не нужна.
+# Перед сборкой individuals-api текущая версия person-client должна быть опубликована: make publish-client.
 # Значения ${VAR:-default} можно переопределить переменными окружения или файлом .env рядом с этим файлом.
 name: multi-repo-java-advanced
 
 services:
+  # --------------------------------------------------- Nexus --------------------------------------------------
+  nexus:
+    image: sonatype/nexus3:3.97.2
+    restart: unless-stopped
+    ports:
+      - "8091:8081"
+    volumes:
+      - nexus-data:/nexus-data
+    environment:
+      INSTALL4J_ADD_VM_PARAMS: "-Xms1g -Xmx2g -XX:MaxDirectMemorySize=2g"
+      NEXUS_SECURITY_INITIAL_PASSWORD: admin
+      NEXUS_SECURITY_RANDOMPASSWORD: "false"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8081/service/rest/v1/status >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+
   # ------------------------------------------------ Keycloak ------------------------------------------------
   keycloak-postgres:
     image: postgres:18
@@ -89,9 +108,15 @@ services:
   # --------------------------------------------- individuals-api --------------------------------------------
   individuals-api:
     build:
-      # Контекст — корень репозитория: на стадии сборки нужны person-client и контракт person-service
+      # Контекст — корень репозитория: приложению нужен общий каталог версий
       context: .
       dockerfile: individuals-api/Dockerfile
+      args:
+        NEXUS_URL: ${NEXUS_BUILD_URL:-http://host.docker.internal:8091/repository/maven-releases/}
+        NEXUS_USERNAME: ${NEXUS_USERNAME:-admin}
+        NEXUS_PASSWORD: ${NEXUS_PASSWORD:-admin}
+      extra_hosts:
+        - "host.docker.internal:host-gateway"
     image: payment-platform/individuals-api:1.0.0
     depends_on:
       keycloak:
@@ -186,3 +211,6 @@ services:
       - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports:
       - "3000:3000"
+
+volumes:
+  nexus-data:

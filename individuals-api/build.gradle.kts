@@ -18,21 +18,18 @@ java {
 
 repositories {
     mavenCentral()
-    // person-client и другие артефакты платформы. Сейчас — локальный Maven-репозиторий,
-    // Nexus подключается конфигурацией: -PnexusUrl=... или NEXUS_URL
-    val nexusUrl = providers.gradleProperty("nexusUrl").orElse(providers.environmentVariable("NEXUS_URL"))
-    if (nexusUrl.isPresent) {
-        maven {
-            name = "nexus"
-            url = uri(nexusUrl.get())
-            isAllowInsecureProtocol = true
-            credentials {
-                username = providers.gradleProperty("nexusUsername").orElse(providers.environmentVariable("NEXUS_USERNAME")).orNull
-                password = providers.gradleProperty("nexusPassword").orElse(providers.environmentVariable("NEXUS_PASSWORD")).orNull
-            }
+    // Артефакты платформы разрешаются только через Nexus; для хоста по умолчанию используется локальный стенд
+    val nexusUrl = providers.gradleProperty("nexusUrl")
+        .orElse(providers.environmentVariable("NEXUS_URL"))
+        .orElse("http://localhost:8091/repository/maven-releases/")
+    maven {
+        name = "nexus"
+        url = uri(nexusUrl.get())
+        isAllowInsecureProtocol = true
+        credentials {
+            username = providers.gradleProperty("nexusUsername").orElse(providers.environmentVariable("NEXUS_USERNAME")).orNull
+            password = providers.gradleProperty("nexusPassword").orElse(providers.environmentVariable("NEXUS_PASSWORD")).orNull
         }
-    }
-    mavenLocal {
         content {
             includeGroup("com.paymentplatform")
         }
