@@ -75,7 +75,7 @@ public abstract class AbstractIntegrationTest {
     protected static UUID stubPersonRegistration(String email) {
         UUID userUid = UUID.randomUUID();
         UserResponse user = userResponse(userUid, email, "Ivan", "Ivanov");
-        PERSON_SERVICE.stubFor(post(urlEqualTo("/api/v1/users/registration"))
+        PERSON_SERVICE.stubFor(post(urlEqualTo("/api/v1/users"))
                 .withRequestBody(equalToJson("{\"email\":\"" + email + "\"}", true, true))
                 .willReturn(aResponse()
                         .withStatus(201)

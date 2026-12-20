@@ -115,7 +115,8 @@ paths:
                   - 'service: person-service'
         '503':
           description: |
-            `PERSON_SERVICE_UNAVAILABLE` — person-service недоступен, пользователь не создан.
+            `PERSON_SERVICE_UNAVAILABLE` — подтверждение создания пользователя от person-service не получено;
+            запись могла быть создана. Повторная регистрация может вернуть 409 `EMAIL_ALREADY_EXISTS`.
             `KEYCLOAK_UNAVAILABLE` до вызова person-service — сервисный токен не получен,
             доменный пользователь и учётная запись не созданы.
             `KEYCLOAK_UNAVAILABLE` после создания учётной записи — токены пользователя не получены;
@@ -132,7 +133,7 @@ paths:
                     instance: /api/v1/auth/registration
                     status: 503
                     code: PERSON_SERVICE_UNAVAILABLE
-                    detail: Внешний сервис временно недоступен
+                    detail: Подтверждение создания пользователя не получено; запись могла быть создана
                     traceId: 803b448a0489f84084905d3093480352
                     details:
                       - 'service: person-service'

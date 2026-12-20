@@ -13,7 +13,7 @@
 |---|---|---|
 | `individuals-api` | внешний входной слой: регистрация, вход, refresh, /me; оркестрация Keycloak и person-service; валидация токенов | реализован |
 | `person-service` | доменный пользователь, адрес, индивидуальные данные, транзакционный CRUD, аудит, миграции | контракт + миграции; реализация — модуль 2 |
-| `person-client` | HTTP Service Client и DTO person-service, сгенерированные из OpenAPI; публикуется как артефакт | реализован |
+| `person-client` | HTTP Service Client и DTO person-service, сгенерированные из OpenAPI; публикуется как `person-service-client` | реализован |
 
 ## Источники истины
 
@@ -26,7 +26,7 @@
 
 1. Контракт пишется раньше кода. HTTP-контракты — только OpenAPI (`*/openapi/*.yaml`); DTO генерируются
    (`openApiGenerate`), вручную не пишутся. Сырые `Map` вместо существующих OpenAPI-моделей запрещены.
-2. Межмодульные зависимости — только через опубликованные артефакты (`com.paymentplatform:person-client`),
+2. Межмодульные зависимости — только через опубликованные артефакты (`com.paymentplatform:person-service-client`),
    а не через `project(...)` или исходники соседнего модуля.
 3. В бизнес-слое используется только `userUid`. Keycloak `sub` (`keycloakUserId`) — техническая связка,
    главным идентификатором он не становится.
@@ -37,7 +37,7 @@
    ERROR-запись `event=REGISTRATION_INCONSISTENT` с `userUid` и ответ 500
    `REGISTRATION_INCONSISTENT`. Если учётная запись готова, но токены не получены — ответ 503
    `KEYCLOAK_UNAVAILABLE` без события несогласованности. Полноценная компенсация — в следующих модулях.
-7. Основные пути `/api/v1/users/registration`, `/api/v1/users/{userUid}`, `/api/v1/users/by-email` не переименовываются.
+7. Основные пути `/api/v1/users`, `/api/v1/users/{userUid}`, `/api/v1/users/by-email` не переименовываются.
    Прежние `/api/v1/persons/*` сохранены как deprecated до завершения миграции потребителей.
 8. Применённые миграции Flyway не редактируются — только новые `V00N__*.sql` поверх.
 
@@ -60,7 +60,7 @@
 
 Стек синхронный: Spring MVC на Tomcat, `RestClient` и обычный `JwtDecoder`. HTTP-клиенты строятся
 на автоконфигурированном `RestClient.Builder`, поэтому получают метрики и передачу trace context;
-`UsersApi` из person-client (с 5.0.1) содержит пять операций `/api/v1/users`. Resource server —
+`UsersApi` из person-service-client (с 5.0.2) содержит пять операций `/api/v1/users`. Resource server —
 `SecurityFilterChain` и `JwtDecoder`.
 
 ## Keycloak
@@ -84,7 +84,7 @@ Micrometer + OpenTelemetry, Grafana Alloy, Prometheus, Loki, Tempo, Grafana, Tes
 
 - JDK HttpClient пробует апгрейд на HTTP/2 (h2c); WireMock рвёт такой поток, поэтому в заглушке и тестах h2c отключён
   (`--disable-http2-plain`, `http2PlainDisabled(true)`).
-- person-client публикуется в Nexus (`maven-releases`, локально http://localhost:8091); обязательные учётные
+- person-service-client публикуется в Nexus (`maven-releases`, локально http://localhost:8091); обязательные учётные
   данные и пароли задаются через `.env` по шаблону `.env.example`. `make nexus` также принимает
   EULA Community Edition через `scripts/nexus-onboarding.sh`, иначе Nexus 3.97 блокирует компоненты.
 - traceId/spanId в MDC доступны в синхронном servlet-запросе; traceId в `Problem` берётся из текущего спана.
@@ -94,7 +94,7 @@ Micrometer + OpenTelemetry, Grafana Alloy, Prometheus, Loki, Tempo, Grafana, Tes
   забирает сам и пушит в Prometheus (remote_write), журналы читает из stdout контейнеров. Новый сервис стенда —
   это новая цель в `config.alloy` и свой дашборд в `infra/grafana/dashboards`.
 - Образ individuals-api собирается двухстадийно из корня репозитория (`individuals-api/Dockerfile`, `.dockerignore`).
-  person-client заранее публикуется в Nexus отдельным шагом (`make publish-client`); Docker-сборка скачивает
+  person-service-client заранее публикуется в Nexus отдельным шагом (`make publish-client`); Docker-сборка скачивает
   зафиксированную в каталоге версию из `maven-releases` и не использует Maven Local.
 - groupId всех модулей — `com.paymentplatform`, версии без SNAPSHOT. После переименования пакетов нужен
   `cleanupOutput` у openApiGenerate (включён), иначе в `build/generated` остаются классы старых пакетов.

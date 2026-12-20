@@ -16,7 +16,7 @@ tags:
   - name: persons
     description: Совместимость с прежней версией контракта
 paths:
-  /api/v1/users/registration:
+  /api/v1/users:
     post:
       tags: [users]
       operationId: createUser
@@ -31,6 +31,15 @@ paths:
               email: user@example.com
               firstName: Ivan
               lastName: Ivanov
+              address:
+                countryAlpha3: RUS
+                addressLine: Tverskaya Street, 1
+                zipCode: '125009'
+                city: Moscow
+                state: Moscow
+              individual:
+                passportNumber: '4510123456'
+                phoneNumber: '+79991234567'
       responses:
         '201':
           $ref: '#/components/responses/UserCreated'
@@ -92,7 +101,7 @@ paths:
               firstName: Ivan
               lastName: Ivanov
               address:
-                countryId: 1
+                countryAlpha3: RUS
                 addressLine: Tverskaya Street, 1
                 zipCode: '125009'
                 city: Moscow
@@ -107,6 +116,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/UserNotFound'
+        '409':
+          $ref: '#/components/responses/ConcurrentModificationConflict'
         '500':
           $ref: '#/components/responses/InternalError'
     delete:
@@ -233,7 +244,7 @@ components:
           example:
             type: 'https://payment-platform.example/problems/validation-failed'
             title: Bad Request
-            instance: /api/v1/users/registration
+            instance: /api/v1/users
             status: 400
             code: VALIDATION_FAILED
             detail: Ошибка валидации запроса
@@ -249,10 +260,25 @@ components:
           example:
             type: 'https://payment-platform.example/problems/email-already-exists'
             title: Conflict
-            instance: /api/v1/users/registration
+            instance: /api/v1/users
             status: 409
             code: EMAIL_ALREADY_EXISTS
             detail: Пользователь с таким email уже существует
+            traceId: 803b448a0489f84084905d3093480352
+            details: []
+    ConcurrentModificationConflict:
+      description: Пользователь был изменён другим запросом; получите актуальное состояние и повторите изменение
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: 'https://payment-platform.example/problems/concurrent-modification'
+            title: Conflict
+            instance: /api/v1/users/3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e
+            status: 409
+            code: CONCURRENT_MODIFICATION
+            detail: Пользователь был изменён другим запросом
             traceId: 803b448a0489f84084905d3093480352
             details: []
     UserNotFound:
@@ -279,7 +305,7 @@ components:
           example:
             type: 'https://payment-platform.example/problems/internal-error'
             title: Internal Server Error
-            instance: /api/v1/users/registration
+            instance: /api/v1/users
             status: 500
             code: INTERNAL_ERROR
             detail: Внутренняя ошибка сервиса
@@ -302,6 +328,10 @@ components:
           type: string
           minLength: 1
           maxLength: 64
+        address:
+          $ref: '#/components/schemas/AddressRequest'
+        individual:
+          $ref: '#/components/schemas/IndividualRequest'
     UpdateUserRequest:
       type: object
       minProperties: 1
@@ -320,11 +350,12 @@ components:
           $ref: '#/components/schemas/IndividualRequest'
     AddressRequest:
       type: object
+      required: [countryAlpha3, addressLine, city]
       properties:
-        countryId:
-          type: integer
-          format: int32
-          minimum: 1
+        countryAlpha3:
+          type: string
+          minLength: 3
+          maxLength: 3
         addressLine:
           type: string
           minLength: 1
@@ -379,14 +410,15 @@ components:
           format: date-time
     AddressResponse:
       type: object
-      required: [id, addressLine, city, createdAt, updatedAt]
+      required: [id, countryAlpha3, addressLine, city, createdAt, updatedAt]
       properties:
         id:
           type: string
           format: uuid
-        countryId:
-          type: integer
-          format: int32
+        countryAlpha3:
+          type: string
+          minLength: 3
+          maxLength: 3
         addressLine:
           type: string
         zipCode:

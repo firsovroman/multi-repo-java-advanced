@@ -9,14 +9,14 @@ Payment Platform — модуль 1: individuals-api.
 ## Структура монорепозитория
 
 Каждый сервисный модуль является независимой Gradle-сборкой. Модули зависят друг от друга только через
-опубликованные артефакты (`com.paymentplatform:person-client`). Правила работы с репозиторием — в [AGENTS.md](AGENTS.md).
+опубликованные артефакты (`com.paymentplatform:person-service-client`). Правила работы с репозиторием — в [AGENTS.md](AGENTS.md).
 
 | Путь | Назначение |
 |---|---|
 | `gradle/libs.versions.toml` | общий каталог версий, подключается каждым модулем |
 | `person-service/openapi/person-service.yaml` | пять операций `/api/v1/users` и deprecated-операции совместимости |
 | `person-service/src/main/resources/db/migration` | миграции Flyway для модуля 2 |
-| `person-client/` | синхронный HTTP Service Client (`@HttpExchange`, RestClient) и DTO |
+| `person-client/` | синхронный HTTP Service Client (`@HttpExchange`, RestClient) и DTO; артефакт `person-service-client` |
 | `individuals-api/` | Spring MVC-оркестратор; контракт — `individuals-api/openapi/individuals-api.yaml` |
 | `individuals-api/src/main/resources/realm/realm-export.json` | realm Keycloak `payment-platform` |
 | `infra/alloy`, `infra/prometheus`, `infra/loki`, `infra/tempo` | сбор и хранение телеметрии |
@@ -41,7 +41,7 @@ Payment Platform — модуль 1: individuals-api.
 ```bash
 cp .env.example .env  # затем заполнить все значения локально; .env не коммитится
 make nexus            # запустить хранилище артефактов и дождаться готовности
-make publish-client   # отдельно опубликовать person-client:5.0.1 в maven-releases
+make publish-client   # отдельно опубликовать person-service-client:5.0.2 в maven-releases
 make up               # собрать образ, поднять весь стенд и проверить его (make health)
 make help             # все команды
 ```
@@ -51,13 +51,13 @@ Makefile читает локальный `.env`; те же переменные 
 При повторном запуске стенда публиковать неизменённую версию снова не нужно.
 
 `make up` вызывает `docker compose up -d --build`. Dockerfile individuals-api двухстадийный: на JDK собирается
-только `bootJar`, а зафиксированная версия person-client скачивается из Nexus. Итоговый образ на JRE содержит только jar.
+только `bootJar`, а зафиксированная версия person-service-client скачивается из Nexus. Итоговый образ на JRE содержит только jar.
 Перед первой сборкой и после повышения версии клиента нужно выполнить `make publish-client`.
 
 | Команда | Что поднимает |
 |---|---|
 | `make up` | весь стенд, включая Nexus |
-| `make nexus` / `make publish-client` | Nexus / отдельная публикация текущей версии person-client |
+| `make nexus` / `make publish-client` | Nexus / отдельная публикация текущей версии person-service-client |
 | `make build` | образ individuals-api с зависимостью из Nexus |
 | `make individuals` | individuals-api + Keycloak (с БД) + заглушка person-service + наблюдаемость |
 | `make keycloak` | Keycloak с БД + наблюдаемость |
@@ -190,7 +190,7 @@ curl http://localhost:8081/api/v1/auth/me -H "Authorization: Bearer <jwt>"
 ## Тесты
 
 Для интеграционных тестов нужен запущенный Docker (Testcontainers поднимает Keycloak и PostgreSQL). Перед сборкой
-person-client и individuals-api текущая версия клиента должна быть опубликована через `make publish-client`.
+individuals-api текущая версия `person-service-client` должна быть опубликована через `make publish-client`.
 
 ```bash
 cd person-service && ./gradlew check         # openApiValidate + IT-DB-001 (Flyway на PostgreSQL)
@@ -257,7 +257,7 @@ stdout всех контейнеров ──docker.sock───► Alloy ─�
 Nexus 3.97.2 входит в общий Compose и хранит данные в томе `nexus-data`. При запуске `make nexus` скрипт
 `scripts/nexus-onboarding.sh` принимает EULA Community Edition через REST API: без этого Nexus блокирует загрузку
 и скачивание компонентов. Клиент публикуется отдельно от сборки приложения, а individuals-api всегда разрешает
-`com.paymentplatform:person-client` через Nexus, без `mavenLocal()`.
+`com.paymentplatform:person-service-client` через Nexus, без `mavenLocal()`.
 
 ```bash
 # 1. Запуск хранилища
@@ -279,8 +279,8 @@ make up
 `localhost` внутри build-контейнера указывал бы на сам контейнер. Учётные данные передаются из `.env` через build args.
 
 Проверить опубликованную версию можно в Nexus → Browse → `maven-releases` или непосредственно по пути
-`repository/maven-releases/com/paymentplatform/person-client/5.0.1/`. В `maven-releases` повторная публикация той же
-версии запрещена: после изменения контракта или кода клиента поднимите `person-client` в `gradle/libs.versions.toml`,
+`repository/maven-releases/com/paymentplatform/person-service-client/5.0.2/`. В `maven-releases` повторная публикация той же
+версии запрещена: после изменения контракта или кода клиента поднимите версию клиента в `gradle/libs.versions.toml`,
 затем снова выполните `make publish-client` перед сборкой individuals-api.
 
 ## Разбор черновика OpenAPI (п. 12)
@@ -289,7 +289,7 @@ make up
 
 | Черновик | Исправление |
 |---|---|
-| Три операции `/api/v1/persons`, без PATCH и DELETE | Пять операций `/api/v1/users`: POST registration, GET по id и email, PATCH, DELETE |
+| Три операции `/api/v1/persons`, без PATCH и DELETE | Пять операций `/api/v1/users`: POST `/api/v1/users`, GET по id и email, PATCH, DELETE |
 | Создание возвращало только `userId` | `201` возвращает полный `UserResponse` с доменным `id`, `AddressResponse` и `IndividualResponse` |
 | Запросы создания и изменения имели прежние имена | Добавлены `CreateUserRequest` и `UpdateUserRequest` |
 | В ответах individuals-api использовался `userId` | Везде используется `userUid`; Keycloak `sub` наружу не возвращается |
@@ -299,7 +299,7 @@ make up
 | Описание 503 смешивало этапы регистрации | Разделены сбой сервисного токена до person-service и сбой пользовательских токенов после создания учётной записи |
 | Клиент генерировался реактивным | Синхронный `UsersApi` через RestClient; прежние `/persons` оставлены deprecated для совместимости |
 
-Обе спецификации проходят `openApiValidate`. Изменения клиента опубликованы отдельной версией `person-client:5.0.1`.
+Обе спецификации проходят `openApiValidate`. Для изменений клиента предназначена отдельная версия `person-service-client:5.0.2`; перед сборкой individuals-api её нужно опубликовать через `make publish-client`.
 
 ## Использование ИИ
 

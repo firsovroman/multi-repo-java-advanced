@@ -101,10 +101,13 @@ class AuthControllerTest {
 
     @Test
     void invalidRequestReturns400WithValidationDetails() throws Exception {
-        postJson("/api/v1/auth/registration", "{\"email\":\"not-an-email\",\"password\":\"short\"}")
+        String body = REGISTRATION.replace("\"firstName\":\"Ivan\",", "");
+
+        postJson("/api/v1/auth/registration", body)
                 .andExpect(status().isBadRequest())
+                .andExpect(header().string("Content-Type", MediaType.APPLICATION_PROBLEM_JSON_VALUE))
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
-                .andExpect(jsonPath("$.details").isNotEmpty());
+                .andExpect(jsonPath("$.details[0]").value(org.hamcrest.Matchers.startsWith("firstName:")));
 
         verify(authService, never()).register(any());
         verify(authMetrics).registrationRejected();
@@ -170,6 +173,17 @@ class AuthControllerTest {
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(header().string("Content-Type", MediaType.APPLICATION_PROBLEM_JSON_VALUE))
                 .andExpect(jsonPath("$.code").value("PERSON_SERVICE_UNAVAILABLE"));
+    }
+
+    @Test
+    void keycloakUnavailableAfterAccountCreationReturns503WithTraceId() throws Exception {
+        when(authService.register(any())).thenThrow(new ExternalServiceUnavailableException("keycloak", null));
+
+        postJson("/api/v1/auth/registration", REGISTRATION)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("Content-Type", MediaType.APPLICATION_PROBLEM_JSON_VALUE))
+                .andExpect(jsonPath("$.code").value("KEYCLOAK_UNAVAILABLE"))
+                .andExpect(jsonPath("$.traceId").exists());
     }
 
     @Test

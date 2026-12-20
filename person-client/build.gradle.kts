@@ -86,6 +86,7 @@ tasks.processResources {
 publishing {
     publications {
         create<MavenPublication>("mavenJava") {
+            artifactId = "person-service-client"
             from(components["java"])
         }
     }

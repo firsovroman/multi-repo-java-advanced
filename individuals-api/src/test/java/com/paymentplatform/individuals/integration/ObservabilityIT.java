@@ -79,7 +79,7 @@ class ObservabilityIT extends AbstractIntegrationTest {
             assertThat(spans).hasSizeGreaterThan(1);
         });
 
-        List<LoggedRequest> personRequests = PERSON_SERVICE.findAll(postRequestedFor(urlEqualTo("/api/v1/users/registration")));
+        List<LoggedRequest> personRequests = PERSON_SERVICE.findAll(postRequestedFor(urlEqualTo("/api/v1/users")));
         LoggedRequest personRequest = personRequests.stream()
                 .filter(request -> request.containsHeader("traceparent") && request.getHeader("traceparent").contains(traceId))
                 .findFirst()
@@ -127,7 +127,7 @@ class ObservabilityIT extends AbstractIntegrationTest {
     }
 
     private String registerWithConflict(String email) {
-        String path = "/api/v1/users/registration";
+        String path = "/api/v1/users";
         PERSON_SERVICE.stubFor(post(urlEqualTo(path))
                 .withRequestBody(containing(email))
                 .willReturn(personProblemResponse(HttpStatus.CONFLICT, "EMAIL_ALREADY_EXISTS", path)));

@@ -13,7 +13,7 @@ collection:
       modified: 1761436800000
       sortKey: -1000
     method: POST
-    url: "{{ _.baseUrl }}/api/v1/users/registration"
+    url: "{{ _.baseUrl }}/api/v1/users"
     headers:
       - name: Content-Type
         value: application/json
@@ -101,7 +101,7 @@ collection:
           "firstName": "Petr",
           "lastName": "Petrov",
           "address": {
-            "countryId": 1,
+            "countryAlpha3": "RUS",
             "addressLine": "Tverskaya Street, 1",
             "zipCode": "125009",
             "city": "Moscow",
@@ -118,6 +118,8 @@ collection:
         const body = insomnia.response.json();
         insomnia.test('адрес и индивидуальные данные', () => {
           insomnia.expect(body.address.id).to.be.a('string');
+          insomnia.expect(body.address.countryAlpha3).to.eql('RUS');
+          insomnia.expect(body.address.addressLine).to.eql('Tverskaya Street, 1');
           insomnia.expect(body.address.city).to.eql('Moscow');
           insomnia.expect(body.individual.id).to.be.a('string');
           insomnia.expect(body.individual.status).to.eql('NEW');
@@ -150,7 +152,7 @@ collection:
           modified: 1761436800000
           sortKey: -1000
         method: POST
-        url: "{{ _.baseUrl }}/api/v1/users/registration"
+        url: "{{ _.baseUrl }}/api/v1/users"
         headers:
           - name: Content-Type
             value: application/json
@@ -174,7 +176,7 @@ collection:
           modified: 1761436800000
           sortKey: -900
         method: POST
-        url: "{{ _.baseUrl }}/api/v1/users/registration"
+        url: "{{ _.baseUrl }}/api/v1/users"
         headers:
           - name: Content-Type
             value: application/json

@@ -5,7 +5,7 @@
       "priority": 1,
       "request": {
         "method": "POST",
-        "url": "/api/v1/users/registration",
+        "url": "/api/v1/users",
         "headers": { "Authorization": { "matches": "^Bearer .+" } },
         "bodyPatterns": [
           { "matchesJsonPath": "$[?(@.email == 'taken@example.com')]" }
@@ -17,7 +17,7 @@
         "jsonBody": {
           "type": "https://payment-platform.example/problems/email-already-exists",
           "title": "Conflict",
-          "instance": "/api/v1/users/registration",
+          "instance": "/api/v1/users",
           "status": 409,
           "code": "EMAIL_ALREADY_EXISTS",
           "detail": "Пользователь с таким email уже существует",
@@ -32,7 +32,7 @@
       "priority": 5,
       "request": {
         "method": "POST",
-        "url": "/api/v1/users/registration",
+        "url": "/api/v1/users",
         "headers": {
           "Authorization": { "matches": "^Bearer .+" },
           "Content-Type": { "contains": "application/json" }
@@ -63,7 +63,7 @@
       "priority": 10,
       "request": {
         "method": "POST",
-        "url": "/api/v1/users/registration"
+        "url": "/api/v1/users"
       },
       "response": {
         "status": 400,
@@ -71,7 +71,7 @@
         "jsonBody": {
           "type": "https://payment-platform.example/problems/validation-failed",
           "title": "Bad Request",
-          "instance": "/api/v1/users/registration",
+          "instance": "/api/v1/users",
           "status": 400,
           "code": "VALIDATION_FAILED",
           "detail": "Ошибка валидации запроса",

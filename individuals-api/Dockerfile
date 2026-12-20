@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-# Двухстадийная сборка: person-client должен быть заранее опубликован в Nexus.
+# Двухстадийная сборка: person-service-client должен быть заранее опубликован в Nexus.
 # Контекст сборки — корень монорепозитория (см. docker-compose.yml и .dockerignore):
 #   docker compose build individuals-api
 

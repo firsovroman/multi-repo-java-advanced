@@ -49,7 +49,7 @@ person: ## База person-service, миграции, заглушка person-se
 individuals: ## individuals-api с Keycloak и заглушкой person-service + наблюдаемость
 	$(COMPOSE) up -d --build $(INDIVIDUALS) $(OBSERVABILITY)
 
-build: ## Собрать образ individuals-api с person-client из Nexus
+build: ## Собрать образ individuals-api с person-service-client из Nexus
 	$(COMPOSE) build individuals-api
 
 down: ## Остановить и удалить контейнеры (данные в контейнерах теряются)

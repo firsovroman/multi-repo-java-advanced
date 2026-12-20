@@ -21,7 +21,7 @@
           "filled": true,
           "address": {
             "id": "7f0f0d84-6ca6-4db0-a4f4-c1f0bf8f07f0",
-            "countryId": 1,
+            "countryAlpha3": "{{jsonPath request.body '$.address.countryAlpha3'}}",
             "addressLine": "{{jsonPath request.body '$.address.addressLine'}}",
             "zipCode": "{{jsonPath request.body '$.address.zipCode'}}",
             "city": "{{jsonPath request.body '$.address.city'}}",

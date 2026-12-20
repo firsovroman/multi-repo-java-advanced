@@ -36,7 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class KeycloakRegistrationIT extends AbstractIntegrationTest {
 
     private static final String PASSWORD = "Str@ngPass!";
-    private static final String REGISTRATION_PATH = "/api/v1/users/registration";
+    private static final String REGISTRATION_PATH = "/api/v1/users";
 
     private static Keycloak keycloakAdmin;
 

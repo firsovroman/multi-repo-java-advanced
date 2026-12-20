@@ -1,5 +1,5 @@
 # Локальный стенд платформы и individuals-api. Управление — через Makefile (make help), проверка — make health.
-# Перед сборкой individuals-api текущая версия person-client должна быть опубликована: make publish-client.
+# Перед сборкой individuals-api текущая версия person-service-client должна быть опубликована: make publish-client.
 # Обязательные переменные задаются в .env (шаблон — .env.example), необязательные имеют локальные значения по умолчанию.
 name: multi-repo-java-advanced
 
@@ -125,7 +125,7 @@ services:
       person-service-stub:
         condition: service_healthy
       alloy:
-        condition: service_started
+        condition: service_healthy
     environment:
       PERSON_SERVICE_URL: http://person-service-stub:8080
       KEYCLOAK_URL: http://keycloak:8080
@@ -153,9 +153,12 @@ services:
     command: ["run", "--server.http.listen-addr=0.0.0.0:12345", "--storage.path=/var/lib/alloy/data",
               "/etc/alloy/config.alloy"]
     depends_on:
-      - prometheus
-      - loki
-      - tempo
+      prometheus:
+        condition: service_healthy
+      loki:
+        condition: service_healthy
+      tempo:
+        condition: service_healthy
     environment:
       COMPOSE_PROJECT: multi-repo-java-advanced
       PROMETHEUS_REMOTE_WRITE_URL: http://prometheus:9090/api/v1/write
@@ -168,6 +171,12 @@ services:
     volumes:
       - ./infra/alloy/config.alloy:/etc/alloy/config.alloy:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/12345 && printf 'GET /-/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q ' 200 ' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
 
   prometheus:
     image: prom/prometheus:v3.7.0
@@ -177,25 +186,47 @@ services:
       - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     ports:
       - "9090:9090"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
 
   loki:
-    image: grafana/loki:3.7.11
+    build:
+      context: ./infra/loki
+    image: payment-platform/loki:3.7.11
     command: ["-config.file=/etc/loki/loki.yml"]
     volumes:
       - ./infra/loki/loki.yml:/etc/loki/loki.yml:ro
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/busybox", "wget", "-q", "-O", "/dev/null", "http://localhost:3100/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
 
   tempo:
     image: grafana/tempo:2.9.0
     command: ["-config.file=/etc/tempo/tempo.yml"]
     volumes:
       - ./infra/tempo/tempo.yml:/etc/tempo/tempo.yml:ro
+    healthcheck:
+      test: ["CMD", "/busybox/wget", "-q", "-O", "/dev/null", "http://localhost:3200/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
 
   grafana:
     image: grafana/grafana:12.2.0
     depends_on:
-      - prometheus
-      - loki
-      - tempo
+      prometheus:
+        condition: service_healthy
+      loki:
+        condition: service_healthy
+      tempo:
+        condition: service_healthy
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
