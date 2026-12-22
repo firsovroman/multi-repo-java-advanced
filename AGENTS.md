@@ -6,7 +6,7 @@
 
 ## Команды
 
-- Проверки всех модулей: `make test`; публикация клиента: `make publish-client`.
+- Проверки всех модулей: `./gradlew check` или `make test`; публикация клиента: `make publish-client`.
 - Стенд: `make up`, состояние: `make health`, остановка: `make down`.
 
 ## Порядок работы

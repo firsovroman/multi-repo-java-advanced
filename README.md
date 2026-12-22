@@ -197,7 +197,8 @@ cd person-service && ./gradlew check         # openApiValidate + IT-DB-001 (Flyw
 cd person-client  && ./gradlew openApiValidate build
 cd individuals-api && ./gradlew check        # openApiValidate + unit + integration + покрытие ≥ 80 %
 # или все модульные проверки одной командой из корня:
-make test
+./gradlew check
+make test  # то же самое через Make
 ```
 
 Отчёт о покрытии: `individuals-api/build/reports/jacoco/test/html/index.html`. Порог 80 % по строкам проверяется

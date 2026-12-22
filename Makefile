@@ -70,8 +70,5 @@ restart: ## Перезапустить сервис: make restart s=person-servi
 health: ## Проверить, что всё поднялось (ждёт до 180 с)
 	@bash scripts/healthcheck.sh
 
-test: ## Проверки всех модулей (нужен запущенный Docker для Testcontainers)
-	cd person-service && sh ./gradlew check
-	cd person-client && sh ./gradlew build
-	cd individuals-api && sh ./gradlew \
-		-PnexusUrl="$(NEXUS_URL)" -PnexusUsername="$(NEXUS_USERNAME)" -PnexusPassword="$(NEXUS_PASSWORD)" check
+test: ## Проверки всех модулей через корневой Gradle (нужен Docker для Testcontainers)
+	sh ./gradlew check
