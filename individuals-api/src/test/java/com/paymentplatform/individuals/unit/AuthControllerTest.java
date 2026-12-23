@@ -9,12 +9,15 @@ import com.paymentplatform.individuals.error.ExternalServiceUnavailableException
 import com.paymentplatform.individuals.error.GlobalExceptionHandler;
 import com.paymentplatform.individuals.error.InconsistentRegistrationException;
 import com.paymentplatform.individuals.error.InvalidCredentialsException;
+import com.paymentplatform.individuals.error.KeycloakUnavailableException;
 import com.paymentplatform.individuals.error.PasswordMismatchException;
 import com.paymentplatform.individuals.error.PersonNotFoundException;
 import com.paymentplatform.individuals.metrics.AuthMetrics;
 import com.paymentplatform.individuals.security.JsonSecurityErrorHandler;
 import com.paymentplatform.individuals.security.SecurityConfig;
 import com.paymentplatform.individuals.service.AuthService;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.TraceContext;
 import io.micrometer.tracing.Tracer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -38,6 +41,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -54,6 +58,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AuthControllerTest {
 
     private static final UUID USER_UID = UUID.fromString("3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e");
+    private static final String TRACE_ID = "803b448a0489f84084905d3093480352";
     private static final String REGISTRATION = """
             {"email":"user@example.com","password":"Str@ngPass!","confirmPassword":"Str@ngPass!",
              "firstName":"Ivan","lastName":"Ivanov"}""";
@@ -177,13 +182,13 @@ class AuthControllerTest {
 
     @Test
     void keycloakUnavailableAfterAccountCreationReturns503WithTraceId() throws Exception {
-        when(authService.register(any())).thenThrow(new ExternalServiceUnavailableException("keycloak", null));
+        when(authService.register(any())).thenThrow(new KeycloakUnavailableException(null));
 
         postJson("/api/v1/auth/registration", REGISTRATION)
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(header().string("Content-Type", MediaType.APPLICATION_PROBLEM_JSON_VALUE))
                 .andExpect(jsonPath("$.code").value("KEYCLOAK_UNAVAILABLE"))
-                .andExpect(jsonPath("$.traceId").exists());
+                .andExpect(jsonPath("$.traceId").value(TRACE_ID));
     }
 
     @Test
@@ -337,7 +342,13 @@ class AuthControllerTest {
 
         @Bean
         Tracer tracer() {
-            return Tracer.NOOP;
+            Tracer tracer = mock(Tracer.class);
+            Span span = mock(Span.class);
+            TraceContext traceContext = mock(TraceContext.class);
+            when(tracer.currentSpan()).thenReturn(span);
+            when(span.context()).thenReturn(traceContext);
+            when(traceContext.traceId()).thenReturn(TRACE_ID);
+            return tracer;
         }
     }
 }
