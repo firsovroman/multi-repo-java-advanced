@@ -21,11 +21,11 @@
           "filled": true,
           "address": {
             "id": "7f0f0d84-6ca6-4db0-a4f4-c1f0bf8f07f0",
-            "countryAlpha3": "{{jsonPath request.body '$.address.countryAlpha3'}}",
-            "addressLine": "{{jsonPath request.body '$.address.addressLine'}}",
-            "zipCode": "{{jsonPath request.body '$.address.zipCode'}}",
-            "city": "{{jsonPath request.body '$.address.city'}}",
-            "state": "{{jsonPath request.body '$.address.state'}}",
+            "countryAlpha3": "{{jsonPath request.body '$.address.countryAlpha3' default='RUS'}}",
+            "addressLine": "{{jsonPath request.body '$.address.addressLine' default='Tverskaya Street, 1'}}",
+            "zipCode": "{{jsonPath request.body '$.address.zipCode' default='125009'}}",
+            "city": "{{jsonPath request.body '$.address.city' default='Moscow'}}",
+            "state": "{{jsonPath request.body '$.address.state' default='Moscow'}}",
             "createdAt": "2026-06-08T10:15:30Z",
             "updatedAt": "{{now}}"
           },
