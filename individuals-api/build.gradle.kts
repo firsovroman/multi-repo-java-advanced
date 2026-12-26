@@ -6,8 +6,8 @@ plugins {
     alias(libs.plugins.openapi.generator)
 }
 
-group = "com.example"
-version = "0.0.1-SNAPSHOT"
+group = "com.paymentplatform"
+version = "1.0.0"
 description = "individuals-api: внешний оркестратор регистрации и аутентификации"
 
 java {
@@ -18,23 +18,20 @@ java {
 
 repositories {
     mavenCentral()
-    // person-client и другие артефакты платформы. Сейчас — локальный Maven-репозиторий,
-    // Nexus подключается конфигурацией: -PnexusUrl=... или NEXUS_URL
-    val nexusUrl = providers.gradleProperty("nexusUrl").orElse(providers.environmentVariable("NEXUS_URL"))
-    if (nexusUrl.isPresent) {
-        maven {
-            name = "nexus"
-            url = uri(nexusUrl.get())
-            isAllowInsecureProtocol = true
-            credentials {
-                username = providers.gradleProperty("nexusUsername").orElse(providers.environmentVariable("NEXUS_USERNAME")).orNull
-                password = providers.gradleProperty("nexusPassword").orElse(providers.environmentVariable("NEXUS_PASSWORD")).orNull
-            }
+    // Артефакты платформы разрешаются только через Nexus; для хоста по умолчанию используется локальный стенд
+    val nexusUrl = providers.gradleProperty("nexusUrl")
+        .orElse(providers.environmentVariable("NEXUS_URL"))
+        .orElse("http://localhost:8091/repository/maven-releases/")
+    maven {
+        name = "nexus"
+        url = uri(nexusUrl.get())
+        isAllowInsecureProtocol = true
+        credentials {
+            username = providers.gradleProperty("nexusUsername").orElse(providers.environmentVariable("NEXUS_USERNAME")).orNull
+            password = providers.gradleProperty("nexusPassword").orElse(providers.environmentVariable("NEXUS_PASSWORD")).orNull
         }
-    }
-    mavenLocal {
         content {
-            includeGroup("com.example")
+            includeGroup("com.paymentplatform")
         }
     }
 }
@@ -45,8 +42,8 @@ val generatedDir = layout.buildDirectory.dir("generated/openapi")
 dependencies {
     implementation(libs.person.client)
 
-    implementation("org.springframework.boot:spring-boot-starter-webflux")
-    implementation("org.springframework.boot:spring-boot-starter-webclient")
+    implementation("org.springframework.boot:spring-boot-starter-web")
+    implementation("org.springframework.boot:spring-boot-starter-restclient")
     implementation("org.springframework.boot:spring-boot-starter-security")
     implementation("org.springframework.boot:spring-boot-starter-security-oauth2-resource-server")
     implementation("org.springframework.boot:spring-boot-starter-validation")
@@ -56,9 +53,8 @@ dependencies {
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
-    testImplementation("org.springframework.boot:spring-boot-starter-webflux-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     testImplementation("org.springframework.boot:spring-boot-starter-security-test")
-    testImplementation("io.projectreactor:reactor-test")
     testImplementation("org.springframework.boot:spring-boot-testcontainers")
     testImplementation("org.testcontainers:testcontainers-junit-jupiter")
     testImplementation("io.opentelemetry:opentelemetry-sdk-testing")
@@ -76,15 +72,17 @@ openApiGenerate {
     library = "spring-boot"
     inputSpec = specFile
     outputDir = generatedDir
-    apiPackage = "com.example.individuals.api"
-    modelPackage = "com.example.individuals.api.model"
+    // Каталог очищается перед генерацией: иначе после переименования пакетов остаются классы старых пакетов
+    cleanupOutput = true
+    apiPackage = "com.paymentplatform.individuals.api"
+    modelPackage = "com.paymentplatform.individuals.api.model"
     globalProperties = mapOf("apis" to "", "models" to "")
     configOptions = mapOf(
         "interfaceOnly" to "true",
         "skipDefaultInterface" to "true",
         "useSpringBoot4" to "true",
         "useJackson3" to "true",
-        "reactive" to "true",
+        "reactive" to "false",
         "useTags" to "true",
         "useBeanValidation" to "true",
         "openApiNullable" to "false",
@@ -122,9 +120,9 @@ tasks.test {
 
 // Покрытие считается по ключевым классам оркестрации и шлюзов; сгенерированный код исключён
 val coveredClasses = listOf(
-    "com/example/individuals/service/**",
-    "com/example/individuals/gateway/**",
-    "com/example/individuals/keycloak/**",
+    "com/paymentplatform/individuals/service/**",
+    "com/paymentplatform/individuals/gateway/**",
+    "com/paymentplatform/individuals/keycloak/**",
 )
 
 tasks.jacocoTestReport {
@@ -151,4 +149,9 @@ tasks.jacocoTestCoverageVerification {
 
 tasks.check {
     dependsOn(tasks.jacocoTestCoverageVerification)
+}
+
+// Сгенерированные исходники содержат кириллицу из контракта: без явной кодировки javac на Windows читает их в cp1251
+tasks.withType<JavaCompile>().configureEach {
+    options.encoding = "UTF-8"
 }

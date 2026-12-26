@@ -1,0 +1,9 @@
+# Контекст сборки individuals-api — корень репозитория: нужны приложение и общий каталог версий.
+*
+!gradle/libs.versions.toml
+!individuals-api/
+
+**/build/
+**/.gradle/
+**/.idea/
+**/*.iml

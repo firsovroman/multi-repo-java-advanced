@@ -3,93 +3,56 @@ info:
   title: person-service API
   description: |
     Контракт сервиса доменных пользователей. person-service — источник доменной истины
-    о пользователе; его идентификатор `userId` является сквозным идентификатором платформы.
-    Операции этого контракта не переименовываются без крайней необходимости.
-  version: 1.0.0
+    о пользователе; его `id` является сквозным идентификатором платформы (`user_uid`).
+    Основные операции используют `/api/v1/users`. Прежние `/api/v1/persons` сохранены
+    для совместимости с ранее опубликованным клиентом и будут удалены после миграции потребителей.
+  version: 2.0.0
 servers:
   - url: http://localhost:8082
     description: Локальный запуск
 tags:
-  - name: persons
+  - name: users
     description: Доменные пользователи
+  - name: persons
+    description: Совместимость с прежней версией контракта
 paths:
-  /api/v1/persons/registration:
+  /api/v1/users:
     post:
-      tags: [persons]
-      operationId: registerPerson
+      tags: [users]
+      operationId: createUser
       summary: Создать доменного пользователя
-      description: Создаёт доменного пользователя и возвращает его `userId`.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/PersonRegistrationRequest'
+              $ref: '#/components/schemas/CreateUserRequest'
             example:
               email: user@example.com
               firstName: Ivan
               lastName: Ivanov
+              address:
+                countryAlpha3: RUS
+                addressLine: Tverskaya Street, 1
+                zipCode: '125009'
+                city: Moscow
+                state: Moscow
+              individual:
+                passportNumber: '4510123456'
+                phoneNumber: '+79991234567'
       responses:
         '201':
-          description: Пользователь создан
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PersonRegistrationResponse'
-              example:
-                userId: 3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e
+          $ref: '#/components/responses/UserCreated'
         '400':
           $ref: '#/components/responses/BadRequest'
         '409':
-          description: Пользователь с таким email уже существует
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-              example:
-                timestamp: '2026-06-08T10:15:30Z'
-                path: /api/v1/persons/registration
-                status: 409
-                error: CONFLICT
-                message: Пользователь с таким email уже существует
-                traceId: 803b448a0489f84084905d3093480352
-                details: []
+          $ref: '#/components/responses/EmailConflict'
         '500':
           $ref: '#/components/responses/InternalError'
-  /api/v1/persons/{userUid}:
+  /api/v1/users/by-email:
     get:
-      tags: [persons]
-      operationId: getPersonByUserUid
-      summary: Получить пользователя по доменному идентификатору
-      parameters:
-        - name: userUid
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      responses:
-        '200':
-          description: Пользователь найден
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PersonResponse'
-              example:
-                userId: 3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e
-                email: user@example.com
-                firstName: Ivan
-                lastName: Ivanov
-                filled: false
-                createdAt: '2026-06-08T10:15:30Z'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-  /api/v1/persons/by-email:
-    get:
-      tags: [persons]
-      operationId: getPersonByEmail
+      tags: [users]
+      operationId: getUserByEmail
       summary: Получить пользователя по email
       parameters:
         - name: email
@@ -98,78 +61,413 @@ paths:
           schema:
             type: string
             format: email
+            maxLength: 254
       responses:
         '200':
-          description: Пользователь найден
+          $ref: '#/components/responses/UserFound'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/UserNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/users/{userUid}:
+    parameters:
+      - $ref: '#/components/parameters/UserUid'
+    get:
+      tags: [users]
+      operationId: getUserById
+      summary: Получить пользователя по доменному идентификатору
+      responses:
+        '200':
+          $ref: '#/components/responses/UserFound'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/UserNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    patch:
+      tags: [users]
+      operationId: updateUser
+      summary: Изменить пользователя и вложенные данные
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+            example:
+              firstName: Ivan
+              lastName: Ivanov
+              address:
+                countryAlpha3: RUS
+                addressLine: Tverskaya Street, 1
+                zipCode: '125009'
+                city: Moscow
+                state: Moscow
+              individual:
+                passportNumber: '4510123456'
+                phoneNumber: '+79991234567'
+      responses:
+        '200':
+          $ref: '#/components/responses/UserUpdated'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/UserNotFound'
+        '409':
+          $ref: '#/components/responses/ConcurrentModificationConflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      tags: [users]
+      operationId: deleteUser
+      summary: Удалить пользователя
+      responses:
+        '204':
+          description: Пользователь удалён
+        '404':
+          $ref: '#/components/responses/UserNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/persons/registration:
+    post:
+      tags: [persons]
+      operationId: registerPerson
+      deprecated: true
+      summary: Создать доменного пользователя (совместимость)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PersonRegistrationRequest'
+      responses:
+        '201':
+          description: Пользователь создан
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PersonResponse'
-              example:
-                userId: 3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e
-                email: user@example.com
-                firstName: Ivan
-                lastName: Ivanov
-                filled: false
-                createdAt: '2026-06-08T10:15:30Z'
+                $ref: '#/components/schemas/PersonRegistrationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/EmailConflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/persons/by-email:
+    get:
+      tags: [persons]
+      operationId: getPersonByEmail
+      deprecated: true
+      summary: Получить пользователя по email (совместимость)
+      parameters:
+        - name: email
+          in: query
+          required: true
+          schema:
+            type: string
+            format: email
+            maxLength: 254
+      responses:
+        '200':
+          $ref: '#/components/responses/PersonFound'
         '404':
-          $ref: '#/components/responses/NotFound'
+          $ref: '#/components/responses/UserNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/persons/{userUid}:
+    get:
+      tags: [persons]
+      operationId: getPersonByUserUid
+      deprecated: true
+      summary: Получить пользователя по доменному идентификатору (совместимость)
+      parameters:
+        - $ref: '#/components/parameters/UserUid'
+      responses:
+        '200':
+          $ref: '#/components/responses/PersonFound'
+        '404':
+          $ref: '#/components/responses/UserNotFound'
         '500':
           $ref: '#/components/responses/InternalError'
 components:
+  parameters:
+    UserUid:
+      name: userUid
+      in: path
+      required: true
+      description: Доменный идентификатор пользователя
+      schema:
+        type: string
+        format: uuid
   responses:
+    UserCreated:
+      description: Пользователь создан
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/UserResponse'
+          example:
+            id: 3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e
+            email: user@example.com
+            firstName: Ivan
+            lastName: Ivanov
+            filled: false
+            createdAt: '2026-06-08T10:15:30Z'
+            updatedAt: '2026-06-08T10:15:30Z'
+    UserFound:
+      description: Пользователь найден
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/UserResponse'
+    UserUpdated:
+      description: Пользователь изменён
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/UserResponse'
+    PersonFound:
+      description: Пользователь найден
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PersonResponse'
     BadRequest:
       description: Некорректный запрос
       content:
-        application/json:
+        application/problem+json:
           schema:
-            $ref: '#/components/schemas/ErrorResponse'
+            $ref: '#/components/schemas/Problem'
           example:
-            timestamp: '2026-06-08T10:15:30Z'
-            path: /api/v1/persons/registration
+            type: 'https://payment-platform.example/problems/validation-failed'
+            title: Bad Request
+            instance: /api/v1/users
             status: 400
-            error: BAD_REQUEST
-            message: Ошибка валидации запроса
+            code: VALIDATION_FAILED
+            detail: Ошибка валидации запроса
             traceId: 803b448a0489f84084905d3093480352
             details:
               - 'email: должно иметь формат адреса электронной почты'
-    NotFound:
+    EmailConflict:
+      description: Пользователь с таким email уже существует
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: 'https://payment-platform.example/problems/email-already-exists'
+            title: Conflict
+            instance: /api/v1/users
+            status: 409
+            code: EMAIL_ALREADY_EXISTS
+            detail: Пользователь с таким email уже существует
+            traceId: 803b448a0489f84084905d3093480352
+            details: []
+    ConcurrentModificationConflict:
+      description: Пользователь был изменён другим запросом; получите актуальное состояние и повторите изменение
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: 'https://payment-platform.example/problems/concurrent-modification'
+            title: Conflict
+            instance: /api/v1/users/3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e
+            status: 409
+            code: CONCURRENT_MODIFICATION
+            detail: Пользователь был изменён другим запросом
+            traceId: 803b448a0489f84084905d3093480352
+            details: []
+    UserNotFound:
       description: Пользователь не найден
       content:
-        application/json:
+        application/problem+json:
           schema:
-            $ref: '#/components/schemas/ErrorResponse'
+            $ref: '#/components/schemas/Problem'
           example:
-            timestamp: '2026-06-08T10:15:30Z'
-            path: /api/v1/persons/3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e
+            type: 'https://payment-platform.example/problems/user-not-found'
+            title: Not Found
+            instance: /api/v1/users/3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e
             status: 404
-            error: NOT_FOUND
-            message: Пользователь не найден
+            code: USER_NOT_FOUND
+            detail: Пользователь не найден
             traceId: 803b448a0489f84084905d3093480352
             details: []
     InternalError:
       description: Внутренняя ошибка сервиса
       content:
-        application/json:
+        application/problem+json:
           schema:
-            $ref: '#/components/schemas/ErrorResponse'
+            $ref: '#/components/schemas/Problem'
           example:
-            timestamp: '2026-06-08T10:15:30Z'
-            path: /api/v1/persons/registration
+            type: 'https://payment-platform.example/problems/internal-error'
+            title: Internal Server Error
+            instance: /api/v1/users
             status: 500
-            error: INTERNAL_SERVER_ERROR
-            message: Внутренняя ошибка сервиса
+            code: INTERNAL_ERROR
+            detail: Внутренняя ошибка сервиса
             traceId: 803b448a0489f84084905d3093480352
             details: []
   schemas:
-    PersonRegistrationRequest:
+    CreateUserRequest:
       type: object
       required: [email, firstName, lastName]
       properties:
         email:
           type: string
           format: email
-          maxLength: 1024
+          maxLength: 254
+        firstName:
+          type: string
+          minLength: 1
+          maxLength: 64
+        lastName:
+          type: string
+          minLength: 1
+          maxLength: 64
+        address:
+          $ref: '#/components/schemas/AddressRequest'
+        individual:
+          $ref: '#/components/schemas/IndividualRequest'
+    UpdateUserRequest:
+      type: object
+      minProperties: 1
+      properties:
+        firstName:
+          type: string
+          minLength: 1
+          maxLength: 64
+        lastName:
+          type: string
+          minLength: 1
+          maxLength: 64
+        address:
+          $ref: '#/components/schemas/AddressRequest'
+        individual:
+          $ref: '#/components/schemas/IndividualRequest'
+    AddressRequest:
+      type: object
+      required: [countryAlpha3, addressLine, city]
+      properties:
+        countryAlpha3:
+          type: string
+          minLength: 3
+          maxLength: 3
+        addressLine:
+          type: string
+          minLength: 1
+          maxLength: 128
+        zipCode:
+          type: string
+          maxLength: 32
+        city:
+          type: string
+          minLength: 1
+          maxLength: 64
+        state:
+          type: string
+          maxLength: 64
+    IndividualRequest:
+      type: object
+      properties:
+        passportNumber:
+          type: string
+          maxLength: 32
+        phoneNumber:
+          type: string
+          maxLength: 32
+    UserResponse:
+      type: object
+      required: [id, email, firstName, lastName, filled, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Доменный идентификатор пользователя (user_uid)
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        firstName:
+          type: string
+        lastName:
+          type: string
+        filled:
+          type: boolean
+          description: Заполнены ли адрес и индивидуальные данные пользователя
+        address:
+          $ref: '#/components/schemas/AddressResponse'
+        individual:
+          $ref: '#/components/schemas/IndividualResponse'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    AddressResponse:
+      type: object
+      required: [id, countryAlpha3, addressLine, city, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        countryAlpha3:
+          type: string
+          minLength: 3
+          maxLength: 3
+        addressLine:
+          type: string
+        zipCode:
+          type: string
+        city:
+          type: string
+        state:
+          type: string
+        archivedAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    IndividualResponse:
+      type: object
+      required: [id, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        passportNumber:
+          type: string
+        phoneNumber:
+          type: string
+        verifiedAt:
+          type: string
+          format: date-time
+          nullable: true
+        archivedAt:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          type: string
+          example: NEW
+    PersonRegistrationRequest:
+      type: object
+      deprecated: true
+      required: [email, firstName, lastName]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
         firstName:
           type: string
           minLength: 1
@@ -180,6 +478,7 @@ components:
           maxLength: 64
     PersonRegistrationResponse:
       type: object
+      deprecated: true
       required: [userId]
       properties:
         userId:
@@ -188,6 +487,7 @@ components:
           description: Доменный идентификатор пользователя
     PersonResponse:
       type: object
+      deprecated: true
       required: [userId, email, firstName, lastName, filled]
       properties:
         userId:
@@ -202,26 +502,29 @@ components:
           type: string
         filled:
           type: boolean
-          description: Заполнены ли индивидуальные данные пользователя
         createdAt:
           type: string
           format: date-time
-    ErrorResponse:
+    Problem:
       type: object
-      description: Единая схема ошибки для всех сервисов платформы
-      required: [timestamp, path, status, error, message, traceId]
+      description: Ответ об ошибке по RFC 9457 с расширениями code, traceId и details
+      required: [type, title, status, detail, instance, code, traceId]
       properties:
-        timestamp:
+        type:
           type: string
-          format: date-time
-        path:
+          format: uri
+        title:
           type: string
         status:
           type: integer
-        error:
+        detail:
           type: string
-        message:
+        instance:
           type: string
+          format: uri
+        code:
+          type: string
+          description: Код бизнес-ошибки
         traceId:
           type: string
         details:

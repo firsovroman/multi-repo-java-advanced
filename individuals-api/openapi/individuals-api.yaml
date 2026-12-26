@@ -3,14 +3,14 @@ info:
   title: individuals-api
   description: |
     Внешний входной слой платформы: регистрация, вход, обновление токена и получение текущего пользователя.
-    individuals-api оркестрирует person-service (доменный пользователь, `userId`) и Keycloak
+    individuals-api оркестрирует person-service (доменный пользователь, `userUid`) и Keycloak
     (учётная запись и токены) и сам доменных данных не хранит.
 
-    Поле `error` в `ErrorResponse` содержит код бизнес-ошибки:
-    `VALIDATION_ERROR`, `PASSWORD_MISMATCH`, `UNAUTHORIZED`, `FORBIDDEN`, `INVALID_CREDENTIALS`,
-    `INVALID_REFRESH_TOKEN`, `CONFLICT`, `REGISTRATION_INCONSISTENT`, `EXTERNAL_SERVICE_ERROR`,
-    `EXTERNAL_SERVICE_UNAVAILABLE`, `INTERNAL_ERROR`. Ошибки фреймворка (404, 405, 415) возвращаются
-    в том же формате с названием HTTP-статуса в `error`.
+    Ошибки возвращаются как RFC 9457 Problem с `application/problem+json`; расширение `code` содержит
+    код бизнес-ошибки: `VALIDATION_FAILED`, `PASSWORDS_DO_NOT_MATCH`, `UNAUTHORIZED`, `FORBIDDEN`,
+    `INVALID_CREDENTIALS`, `INVALID_REFRESH_TOKEN`, `EMAIL_ALREADY_EXISTS`, `REGISTRATION_INCONSISTENT`,
+    `PERSON_SERVICE_UNAVAILABLE`, `KEYCLOAK_UNAVAILABLE`, `EXTERNAL_SERVICE_ERROR`, `INTERNAL_ERROR`.
+    Ошибки фреймворка (404, 405, 415) возвращаются в том же формате с названием HTTP-статуса в `code`.
   version: 1.0.0
 servers:
   - url: http://localhost:8081
@@ -48,7 +48,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/TokenResponse'
               example:
-                userId: 3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e
+                userUid: 3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e
                 accessToken: <jwt>
                 refreshToken: <jwt>
                 expiresIn: 300
@@ -56,77 +56,129 @@ paths:
         '400':
           description: Некорректный запрос или пароли не совпадают
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/ErrorResponse'
+                $ref: '#/components/schemas/Problem'
               examples:
                 validation:
                   value:
-                    timestamp: '2026-06-08T10:15:30Z'
-                    path: /api/v1/auth/registration
+                    type: 'https://payment-platform.example/problems/error'
+                    title: 'Ошибка запроса'
+                    instance: /api/v1/auth/registration
                     status: 400
-                    error: VALIDATION_ERROR
-                    message: Ошибка валидации запроса
+                    code: VALIDATION_FAILED
+                    detail: Ошибка валидации запроса
                     traceId: 803b448a0489f84084905d3093480352
                     details:
                       - 'email: должно иметь формат адреса электронной почты'
                 passwordMismatch:
                   value:
-                    timestamp: '2026-06-08T10:15:30Z'
-                    path: /api/v1/auth/registration
+                    type: 'https://payment-platform.example/problems/error'
+                    title: 'Ошибка запроса'
+                    instance: /api/v1/auth/registration
                     status: 400
-                    error: PASSWORD_MISMATCH
-                    message: Пароль и подтверждение не совпадают
+                    code: PASSWORDS_DO_NOT_MATCH
+                    detail: Пароль и подтверждение не совпадают
                     traceId: 803b448a0489f84084905d3093480352
                     details: []
         '409':
           description: Пользователь с таким email уже существует
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/ErrorResponse'
+                $ref: '#/components/schemas/Problem'
               example:
-                timestamp: '2026-06-08T10:15:30Z'
-                path: /api/v1/auth/registration
+                type: 'https://payment-platform.example/problems/error'
+                title: 'Ошибка запроса'
+                instance: /api/v1/auth/registration
                 status: 409
-                error: CONFLICT
-                message: Пользователь с таким email уже существует
+                code: EMAIL_ALREADY_EXISTS
+                detail: Пользователь с таким email уже существует
                 traceId: 803b448a0489f84084905d3093480352
                 details: []
         '502':
-          description: |
-            `REGISTRATION_INCONSISTENT` — доменный пользователь создан, но регистрация в Keycloak
-            не завершилась (несогласованная регистрация). Частичный сбой не скрывается.
+          description: >-
             `EXTERNAL_SERVICE_ERROR` — person-service ответил неожиданной ошибкой, пользователь не создан.
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/ErrorResponse'
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: 'https://payment-platform.example/problems/error'
+                title: 'Ошибка запроса'
+                instance: /api/v1/auth/registration
+                status: 502
+                code: EXTERNAL_SERVICE_ERROR
+                detail: Внешний сервис вернул ошибку
+                traceId: 803b448a0489f84084905d3093480352
+                details:
+                  - 'service: person-service'
+        '503':
+          description: |
+            `PERSON_SERVICE_UNAVAILABLE` — подтверждение создания пользователя от person-service не получено;
+            запись могла быть создана. Повторная регистрация может вернуть 409 `EMAIL_ALREADY_EXISTS`.
+            `KEYCLOAK_UNAVAILABLE` до вызова person-service — сервисный токен не получен,
+            доменный пользователь и учётная запись не созданы.
+            `KEYCLOAK_UNAVAILABLE` после создания учётной записи — токены пользователя не получены;
+            регистрация завершена, пользователь может войти позже.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
               examples:
-                registrationInconsistent:
+                externalServiceUnavailable:
                   value:
-                    timestamp: '2026-06-08T10:15:30Z'
-                    path: /api/v1/auth/registration
-                    status: 502
-                    error: REGISTRATION_INCONSISTENT
-                    message: Регистрация завершилась частично, обратитесь в поддержку
-                    traceId: 803b448a0489f84084905d3093480352
-                    details:
-                      - 'userId: 3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e'
-                externalServiceError:
-                  value:
-                    timestamp: '2026-06-08T10:15:30Z'
-                    path: /api/v1/auth/registration
-                    status: 502
-                    error: EXTERNAL_SERVICE_ERROR
-                    message: Внешний сервис вернул ошибку
+                    type: 'https://payment-platform.example/problems/error'
+                    title: 'Ошибка запроса'
+                    instance: /api/v1/auth/registration
+                    status: 503
+                    code: PERSON_SERVICE_UNAVAILABLE
+                    detail: Подтверждение создания пользователя не получено; запись могла быть создана
                     traceId: 803b448a0489f84084905d3093480352
                     details:
                       - 'service: person-service'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+                keycloakUnavailable:
+                  value:
+                    type: 'https://payment-platform.example/problems/error'
+                    title: 'Ошибка запроса'
+                    instance: /api/v1/auth/registration
+                    status: 503
+                    code: KEYCLOAK_UNAVAILABLE
+                    detail: Keycloak временно недоступен
+                    traceId: 803b448a0489f84084905d3093480352
+                    details:
+                      - 'service: keycloak'
         '500':
-          $ref: '#/components/responses/InternalError'
+          description: |
+            `REGISTRATION_INCONSISTENT` — доменный пользователь создан, но учётная запись в Keycloak
+            не создана или пароль не установлен.
+            `INTERNAL_ERROR` — непредвиденная ошибка сервиса.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                registrationInconsistent:
+                  value:
+                    type: 'https://payment-platform.example/problems/error'
+                    title: 'Ошибка запроса'
+                    instance: /api/v1/auth/registration
+                    status: 500
+                    code: REGISTRATION_INCONSISTENT
+                    detail: Регистрация завершилась частично, обратитесь в поддержку
+                    traceId: 803b448a0489f84084905d3093480352
+                    details:
+                      - 'userUid: 3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e'
+                internalError:
+                  value:
+                    type: 'https://payment-platform.example/problems/error'
+                    title: 'Ошибка запроса'
+                    instance: /api/v1/auth/registration
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Внутренняя ошибка сервиса
+                    traceId: 803b448a0489f84084905d3093480352
+                    details: []
   /api/v1/auth/login:
     post:
       tags: [auth]
@@ -150,7 +202,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/TokenResponse'
               example:
-                userId: 3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e
+                userUid: 3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e
                 accessToken: <jwt>
                 refreshToken: <jwt>
                 expiresIn: 300
@@ -160,15 +212,16 @@ paths:
         '401':
           description: Неверный email или пароль
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/ErrorResponse'
+                $ref: '#/components/schemas/Problem'
               example:
-                timestamp: '2026-06-08T10:15:30Z'
-                path: /api/v1/auth/login
+                type: 'https://payment-platform.example/problems/error'
+                title: 'Ошибка запроса'
+                instance: /api/v1/auth/login
                 status: 401
-                error: INVALID_CREDENTIALS
-                message: Неверный email или пароль
+                code: INVALID_CREDENTIALS
+                detail: Неверный email или пароль
                 traceId: 803b448a0489f84084905d3093480352
                 details: []
         '502':
@@ -199,7 +252,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/TokenResponse'
               example:
-                userId: 3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e
+                userUid: 3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e
                 accessToken: <jwt>
                 refreshToken: <jwt>
                 expiresIn: 300
@@ -209,15 +262,16 @@ paths:
         '401':
           description: Refresh token недействителен или истёк
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/ErrorResponse'
+                $ref: '#/components/schemas/Problem'
               example:
-                timestamp: '2026-06-08T10:15:30Z'
-                path: /api/v1/auth/refresh-token
+                type: 'https://payment-platform.example/problems/error'
+                title: 'Ошибка запроса'
+                instance: /api/v1/auth/refresh-token
                 status: 401
-                error: INVALID_REFRESH_TOKEN
-                message: Refresh token недействителен или истёк
+                code: INVALID_REFRESH_TOKEN
+                detail: Refresh token недействителен или истёк
                 traceId: 803b448a0489f84084905d3093480352
                 details: []
         '502':
@@ -241,8 +295,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/CurrentUserResponse'
               example:
-                userId: 3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e
-                keycloakUserId: 6d4a6249-75d8-4b8d-aee8-c2f6ddafaa11
+                userUid: 3d6f3532-8b97-4c7b-8a2a-608b6aeb3a7e
                 email: user@example.com
                 firstName: Ivan
                 lastName: Ivanov
@@ -251,19 +304,24 @@ paths:
         '401':
           description: Токен отсутствует или недействителен
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/ErrorResponse'
+                $ref: '#/components/schemas/Problem'
               example:
-                timestamp: '2026-06-08T10:15:30Z'
-                path: /api/v1/auth/me
+                type: 'https://payment-platform.example/problems/error'
+                title: 'Ошибка запроса'
+                instance: /api/v1/auth/me
                 status: 401
-                error: UNAUTHORIZED
-                message: Требуется аутентификация
+                code: UNAUTHORIZED
+                detail: Требуется аутентификация
                 traceId: 803b448a0489f84084905d3093480352
                 details: []
         '500':
           $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -274,59 +332,63 @@ components:
     BadRequest:
       description: Некорректный запрос
       content:
-        application/json:
+        application/problem+json:
           schema:
-            $ref: '#/components/schemas/ErrorResponse'
+            $ref: '#/components/schemas/Problem'
           example:
-            timestamp: '2026-06-08T10:15:30Z'
-            path: /api/v1/auth/login
+            type: 'https://payment-platform.example/problems/error'
+            title: 'Ошибка запроса'
+            instance: /api/v1/auth/login
             status: 400
-            error: VALIDATION_ERROR
-            message: Ошибка валидации запроса
+            code: VALIDATION_FAILED
+            detail: Ошибка валидации запроса
             traceId: 803b448a0489f84084905d3093480352
             details:
               - 'password: не должно быть пустым'
     ServiceUnavailable:
       description: Внешний сервис (Keycloak или person-service) недоступен
       content:
-        application/json:
+        application/problem+json:
           schema:
-            $ref: '#/components/schemas/ErrorResponse'
+            $ref: '#/components/schemas/Problem'
           example:
-            timestamp: '2026-06-08T10:15:30Z'
-            path: /api/v1/auth/login
+            type: 'https://payment-platform.example/problems/error'
+            title: 'Ошибка запроса'
+            instance: /api/v1/auth/login
             status: 503
-            error: EXTERNAL_SERVICE_UNAVAILABLE
-            message: Внешний сервис временно недоступен
+            code: KEYCLOAK_UNAVAILABLE
+            detail: Внешний сервис временно недоступен
             traceId: 803b448a0489f84084905d3093480352
             details: []
     BadGateway:
       description: Keycloak ответил неожиданной ошибкой
       content:
-        application/json:
+        application/problem+json:
           schema:
-            $ref: '#/components/schemas/ErrorResponse'
+            $ref: '#/components/schemas/Problem'
           example:
-            timestamp: '2026-06-08T10:15:30Z'
-            path: /api/v1/auth/login
+            type: 'https://payment-platform.example/problems/error'
+            title: 'Ошибка запроса'
+            instance: /api/v1/auth/login
             status: 502
-            error: EXTERNAL_SERVICE_ERROR
-            message: Внешний сервис вернул ошибку
+            code: EXTERNAL_SERVICE_ERROR
+            detail: Внешний сервис вернул ошибку
             traceId: 803b448a0489f84084905d3093480352
             details:
               - 'service: keycloak'
     InternalError:
       description: Непредвиденная ошибка сервиса
       content:
-        application/json:
+        application/problem+json:
           schema:
-            $ref: '#/components/schemas/ErrorResponse'
+            $ref: '#/components/schemas/Problem'
           example:
-            timestamp: '2026-06-08T10:15:30Z'
-            path: /api/v1/auth/login
+            type: 'https://payment-platform.example/problems/error'
+            title: 'Ошибка запроса'
+            instance: /api/v1/auth/login
             status: 500
-            error: INTERNAL_ERROR
-            message: Внутренняя ошибка сервиса
+            code: INTERNAL_ERROR
+            detail: Внутренняя ошибка сервиса
             traceId: 803b448a0489f84084905d3093480352
             details: []
   schemas:
@@ -337,8 +399,8 @@ components:
         email:
           type: string
           format: email
-          maxLength: 255
-          description: Не длиннее, чем допускает профиль пользователя Keycloak (length.max = 255)
+          maxLength: 254
+          description: Максимальная длина адреса электронной почты — 254 символа
         password:
           type: string
           minLength: 8
@@ -362,10 +424,11 @@ components:
         email:
           type: string
           format: email
-          maxLength: 255
+          maxLength: 254
         password:
           type: string
-          minLength: 1
+          minLength: 8
+          maxLength: 128
     RefreshTokenRequest:
       type: object
       required: [refreshToken]
@@ -375,9 +438,9 @@ components:
           minLength: 1
     TokenResponse:
       type: object
-      required: [userId, accessToken, refreshToken, expiresIn, tokenType]
+      required: [userUid, accessToken, refreshToken, expiresIn, tokenType]
       properties:
-        userId:
+        userUid:
           type: string
           format: uuid
           description: Доменный идентификатор пользователя (user_uid)
@@ -394,13 +457,11 @@ components:
           example: Bearer
     CurrentUserResponse:
       type: object
-      required: [userId, keycloakUserId, email, roles, emailVerified]
+      required: [userUid, email, roles, emailVerified]
       properties:
-        userId:
+        userUid:
           type: string
           format: uuid
-        keycloakUserId:
-          type: string
         email:
           type: string
         firstName:
@@ -413,23 +474,26 @@ components:
             type: string
         emailVerified:
           type: boolean
-    ErrorResponse:
+    Problem:
       type: object
-      description: Единая схема ошибки для всех сервисов платформы
-      required: [timestamp, path, status, error, message, traceId]
+      description: Ответ об ошибке по RFC 9457 с расширениями code, traceId и details
+      required: [type, title, status, detail, instance, code, traceId]
       properties:
-        timestamp:
+        type:
           type: string
-          format: date-time
-        path:
+          format: uri
+        title:
           type: string
         status:
           type: integer
-        error:
+        detail:
+          type: string
+        instance:
+          type: string
+          format: uri
+        code:
           type: string
           description: Код бизнес-ошибки
-        message:
-          type: string
         traceId:
           type: string
         details:

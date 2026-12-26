@@ -1,0 +1,15 @@
+{
+  "mappings": [
+    {
+      "name": "users: удаление пользователя",
+      "request": {
+        "method": "DELETE",
+        "urlPathPattern": "/api/v1/users/[0-9a-fA-F-]{36}",
+        "headers": { "Authorization": { "matches": "^Bearer .+" } }
+      },
+      "response": {
+        "status": 204
+      }
+    }
+  ]
+}

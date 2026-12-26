@@ -4,7 +4,7 @@ plugins {
     alias(libs.plugins.openapi.generator)
 }
 
-group = "com.example"
+group = "com.paymentplatform"
 version = libs.versions.person.client.get()
 description = "HTTP-клиент и DTO person-service, сгенерированные из OpenAPI"
 
@@ -26,7 +26,6 @@ dependencies {
     api(platform(libs.spring.boot.bom))
     api("org.springframework:spring-web")
     api("org.springframework:spring-context")
-    api("io.projectreactor:reactor-core")
     api("jakarta.validation:jakarta.validation-api")
     api("jakarta.annotation:jakarta.annotation-api")
     api("com.fasterxml.jackson.core:jackson-annotations")
@@ -41,14 +40,15 @@ openApiGenerate {
     library = "spring-http-interface"
     inputSpec = specFile
     outputDir = generatedDir
-    apiPackage = "com.example.person.client.api"
-    modelPackage = "com.example.person.client.model"
+    // Каталог очищается перед генерацией: иначе после переименования пакетов остаются классы старых пакетов
+    cleanupOutput = true
+    apiPackage = "com.paymentplatform.person.client.api"
+    modelPackage = "com.paymentplatform.person.client.model"
     // Только интерфейсы HTTP Service Client и модели: конфигурацию прокси делает потребитель
     globalProperties = mapOf("apis" to "", "models" to "")
     configOptions = mapOf(
         "useSpringBoot4" to "true",
-        // Методы возвращают Mono/Flux: клиент рассчитан на WebClient
-        "reactive" to "true",
+        "reactive" to "false",
         "useJackson3" to "true",
         "useTags" to "true",
         "useResponseEntity" to "false",
@@ -86,6 +86,7 @@ tasks.processResources {
 publishing {
     publications {
         create<MavenPublication>("mavenJava") {
+            artifactId = "person-service-client"
             from(components["java"])
         }
     }
@@ -104,4 +105,9 @@ publishing {
             }
         }
     }
+}
+
+// Сгенерированные исходники содержат кириллицу из контракта: без явной кодировки javac на Windows читает их в cp1251
+tasks.withType<JavaCompile>().configureEach {
+    options.encoding = "UTF-8"
 }

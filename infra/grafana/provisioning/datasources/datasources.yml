@@ -1,5 +1,7 @@
 apiVersion: 1
 
+# Три источника наблюдаемости: метрики (PromQL), журналы (LogQL), трассы (TraceQL).
+# Журналы и трассы связаны через traceId: из записи журнала — в трассу, из спана — в журнал.
 datasources:
   - name: Prometheus
     uid: prometheus
@@ -7,6 +9,20 @@ datasources:
     access: proxy
     url: http://prometheus:9090
     isDefault: true
+
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    jsonData:
+      derivedFields:
+        - name: traceId
+          datasourceUid: tempo
+          matcherType: label
+          matcherRegex: trace_id
+          url: "$${__value.raw}"
+          urlDisplayLabel: Открыть трассу
 
   - name: Tempo
     uid: tempo
@@ -18,3 +34,10 @@ datasources:
         datasourceUid: prometheus
       nodeGraph:
         enabled: true
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: "-5m"
+        spanEndTimeShift: "5m"
+        filterByTraceID: false
+        customQuery: true
+        query: '{service=~".+"} | trace_id="$${__trace.traceId}"'
